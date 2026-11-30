@@ -19,6 +19,8 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
+/** A mouse or trackpad: something that can hover. */
+export const MOUSE = '(hover: hover) and (pointer: fine)';
 /** A touch screen (a phone or a tablet): the main pointer is a finger. */
 export const TOUCH = '(pointer: coarse)';
 /** Wider than a phone (Tailwind's `sm`). */

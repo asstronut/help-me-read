@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { HIGHLIGHT_COLORS, type HighlightColor } from '@/lib/types';
 
 /**
  * A reading preference kept in this browser's localStorage (per device, like the font size has
@@ -33,6 +34,10 @@ export const PREFS = {
   pdfFit: { key: 'hmr.pdfFit', values: PDF_FITS, fallback: 'width' } as Pref<PdfFit>,
   keepPdfColours: { key: 'hmr.keepPdfColours', values: [false, true], fallback: false } as Pref<boolean>,
   cropPdfMargins: { key: 'hmr.cropPdfMargins', values: [false, true], fallback: false } as Pref<boolean>,
+  // The colour of the last highlight made: what Note in the selection menu highlights in.
+  lastHighlightColor: { key: 'hmr.lastHighlightColor', values: HIGHLIGHT_COLORS, fallback: 'yellow' } as Pref<HighlightColor>,
+  // Set once the reader has saved a note: the "Add a note" hint on hover has done its job.
+  noteHintDone: { key: 'hmr.noteHintDone', values: [false, true], fallback: false } as Pref<boolean>,
 };
 
 export function readPref<T extends string | number | boolean>(pref: Pref<T>): T {
