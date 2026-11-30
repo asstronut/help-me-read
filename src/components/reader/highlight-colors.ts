@@ -18,3 +18,5 @@ export const HIGHLIGHT_INKS: Record<HighlightColor, string> = {
   blue: '#0284c7',
   pink: '#db2777',
 };
+/** The note mark's icon, drawn on a highlight colour (always light), so the same dark ink in every theme. */
+export const NOTE_MARK_INK = '#1F1D1A';

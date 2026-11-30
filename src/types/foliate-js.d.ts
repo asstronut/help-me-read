@@ -16,8 +16,14 @@ declare module 'foliate-js/view.js' {
   export type RelocateDetail = { cfi: string; fraction?: number; tocItem?: TocItem | null };
   /** Detail of the view's `load` event: a section's document has been rendered. */
   export type SectionLoadDetail = { doc: Document; index: number };
+  /** A shown section: its document, and the layer its annotations are drawn on. */
+  export type ShownContent = {
+    doc: Document;
+    index: number;
+    overlayer?: { hitTest(point: { x: number; y: number }): [string, Range] | [] };
+  };
   export class View extends HTMLElement {
-    renderer: HTMLElement & { setStyles(styles: string): void };
+    renderer: HTMLElement & { setStyles(styles: string): void; getContents(): ShownContent[] };
     /** The opened book (set by `open`). */
     book: FoliateBook;
     open(book: string): Promise<void>;
@@ -43,8 +49,8 @@ declare module 'foliate-js/view.js' {
     draw: (fn: DrawFn, options?: Record<string, unknown>) => void;
     annotation: Annotation;
   };
-  /** Detail of `show-annotation`: an annotation was tapped. */
-  export type ShowAnnotationDetail = { value: string };
+  /** Detail of `show-annotation`: an annotation was tapped, over these words. */
+  export type ShowAnnotationDetail = { value: string; index: number; range: Range };
 }
 
 declare module 'foliate-js/epubcfi.js' {

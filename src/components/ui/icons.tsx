@@ -127,3 +127,11 @@ export const DownloadIcon = (props: IconProps) => (
     <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
   </Icon>
 );
+
+/** A page with a folded corner: a note. */
+export const NoteIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5 4h14v11l-5 5H5z" />
+    <path d="M14 20v-5h5" />
+  </Icon>
+);

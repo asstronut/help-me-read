@@ -11,7 +11,7 @@ import {
 } from '@/lib/types';
 import { cn } from '@/components/ui/cn';
 import { insetHover } from '@/components/ui/hover';
-import { PlusIcon } from '@/components/ui/icons';
+import { NoteIcon, PlusIcon } from '@/components/ui/icons';
 import { HIGHLIGHT_HEX } from './highlight-colors';
 import { SM } from './useMediaQuery';
 
@@ -24,6 +24,8 @@ type Props = {
   language: string | null;
   onPick: (item: MenuItem) => void;
   onColor: (color: HighlightColor) => void;
+  /** Highlights in the last colour used and opens the note editor on it. */
+  onNote: () => void;
 };
 
 const LABELS: Record<MenuItem, string> = {
@@ -85,7 +87,7 @@ function enter(el: HTMLElement, side: 'above' | 'below') {
 const keepSelection = (e: MouseEvent) => e.preventDefault();
 
 /** The menu for a selection: docked to the bottom on a phone, above the selection otherwise. */
-export function SelectionMenu({ selection, box, language, onPick, onColor }: Props) {
+export function SelectionMenu({ selection, box, language, onPick, onColor, onNote }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
   // The entrance plays once, when the menu first appears; a selection that changes while it is
@@ -120,22 +122,30 @@ export function SelectionMenu({ selection, box, language, onPick, onColor }: Pro
         <p className="flex h-11 items-center px-3 text-muted">Select a shorter passage</p>
       ) : (
         <>
-          <div role="group" aria-label="Highlight colour" className="flex">
-            {HIGHLIGHT_COLORS.map((color) => (
-              <button
-                key={color}
-                type="button"
-                aria-label={`Highlight ${color}`}
-                onClick={() => onColor(color)}
-                className={cn('flex size-11 cursor-pointer items-center justify-center rounded-lg', insetHover('square'), FOCUS)}
-              >
-                <span
-                  aria-hidden="true"
-                  style={{ backgroundColor: HIGHLIGHT_HEX[color] }}
-                  className="size-[18px] rounded-full"
-                />
-              </button>
-            ))}
+          {/* The colours and Note make one row: Note is how a highlight gets its note. */}
+          <div className="flex items-center">
+            <div role="group" aria-label="Highlight colour" className="flex">
+              {HIGHLIGHT_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={`Highlight ${color}`}
+                  onClick={() => onColor(color)}
+                  className={cn('flex size-11 cursor-pointer items-center justify-center rounded-lg', insetHover('square'), FOCUS)}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{ backgroundColor: HIGHLIGHT_HEX[color] }}
+                    className="size-[18px] rounded-full"
+                  />
+                </button>
+              ))}
+            </div>
+            {/* The visible "Note" is part of the name (WCAG 2.5.3, label in name). */}
+            <button type="button" aria-label="Add note" onClick={onNote} className={cn(ACTION, 'ml-1')}>
+              <NoteIcon size={14} strokeWidth={1.8} />
+              <span>Note</span>
+            </button>
           </div>
           <Divider />
           <div role="group" aria-label="Actions" className="flex flex-wrap items-center sm:flex-nowrap">

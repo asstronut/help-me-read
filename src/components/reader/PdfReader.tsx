@@ -41,6 +41,7 @@ import { ProgressFooter } from './ProgressFooter';
 import { ReaderTopBar } from './ReaderTopBar';
 import { PdfOptions, ReadingSettings } from './ReadingSettings';
 import type { SelectionBox } from './SelectionMenu';
+import { MOUSE, useMediaQuery } from './useMediaQuery';
 import { usePdfMotion } from './usePdfMotion';
 import { usePositionSaver } from './usePositionSaver';
 
@@ -58,6 +59,8 @@ type Props = {
   highlights: HighlightView[];
   /** The highlights under a tap, most recent first. */
   onHighlightTap: (highlights: HighlightView[]) => void;
+  /** The note highlight under the mouse, or null when it leaves (a mouse only). */
+  onHighlightHover?: (highlight: HighlightView | null) => void;
   highlightsOpen: boolean;
   onHighlights: () => void;
   /** The book's languages, last in Aa. */
@@ -117,6 +120,8 @@ type SlotProps = {
   /** Set for a page the crop would cut, to its own height / width: it is shown whole inside the slot. */
   ownAspect: number | null;
   highlights: HighlightView[];
+  /** The note highlight under the mouse, on this page. */
+  hoveredId: string | null;
   onDrawn: (n: number) => void;
 };
 
@@ -137,6 +142,7 @@ const PdfPageSlot = memo(function PdfPageSlot({
   crop,
   ownAspect,
   highlights,
+  hoveredId,
   onDrawn,
 }: SlotProps) {
   const place = crop && placeInSlot(width, height, crop, ownAspect);
@@ -164,7 +170,7 @@ const PdfPageSlot = memo(function PdfPageSlot({
             renderAnnotationLayer={false}
             onRenderSuccess={() => onDrawn(n)}
           >
-            <PdfHighlightLayer highlights={highlights} />
+            <PdfHighlightLayer highlights={highlights} hoveredId={hoveredId} />
           </Page>
         </div>
       )}
@@ -180,6 +186,7 @@ export default function PdfReader({
   onSelection,
   highlights,
   onHighlightTap,
+  onHighlightHover,
   highlightsOpen,
   onHighlights,
   languageOptions,
@@ -360,11 +367,39 @@ export default function PdfReader({
       goTo: (anchor) => {
         if (anchor.format === 'pdf') goToRef.current(anchor.page, anchor.rects[0]?.y);
       },
+      scrollBy: (pixels) => scrollRef.current?.scrollBy({ top: pixels }),
     };
     return () => {
       controlsRef.current = null;
     };
   }, [controlsRef]);
+
+  // The note highlight under the mouse, and its page. A mouse only: a touch screen has no hover.
+  const [hovered, setHovered] = useState<{ id: string; page: number } | null>(null);
+  const canHover = useMediaQuery(MOUSE);
+
+  /** Over a highlight the pointer says it can be clicked, and a note highlight grows a little stronger. */
+  function onMouseMove(e: MouseEvent<HTMLElement>) {
+    if (!canHover) return;
+    const pageEl = e.buttons === 0 ? (e.target as Element).closest<HTMLElement>('.react-pdf__Page[data-page-number]') : null;
+    let under: HighlightView[] = [];
+    if (pageEl) {
+      const r = pageEl.getBoundingClientRect();
+      under = highlightsAt(highlights, Number(pageEl.dataset.pageNumber), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    }
+    e.currentTarget.style.cursor = under.length > 0 ? 'pointer' : '';
+    const note = under.find((h) => h.kind === 'note') ?? null;
+    if ((note?.id ?? null) === (hovered?.id ?? null)) return;
+    setHovered(note && pageEl ? { id: note.id, page: Number(pageEl.dataset.pageNumber) } : null);
+    onHighlightHover?.(note);
+  }
+
+  function onMouseLeave(e: MouseEvent<HTMLElement>) {
+    e.currentTarget.style.cursor = '';
+    if (!hovered) return;
+    setHovered(null);
+    onHighlightHover?.(null);
+  }
 
   /** A tap on a highlight; the end of a drag (a selection being made) is not a tap. */
   function onClick(e: MouseEvent) {
@@ -491,6 +526,8 @@ export default function PdfReader({
             ref={scrollRef}
             onScroll={onScroll}
             onClick={onClick}
+            onMouseMove={onMouseMove}
+            onMouseLeave={onMouseLeave}
             // Room at the bottom so the last page can scroll up clear of the page bar.
             className="scrollbar-slim h-full overflow-auto pb-24 [scrollbar-gutter:stable] sm:pr-3"
           >
@@ -538,6 +575,7 @@ export default function PdfReader({
                       crop={crop}
                       ownAspect={crop ? (wholePages.get(n) ?? null) : null}
                       highlights={byPage.get(n) ?? NO_HIGHLIGHTS}
+                      hoveredId={hovered?.page === n ? hovered.id : null}
                       onDrawn={showAtPixelSize}
                     />
                   ))}

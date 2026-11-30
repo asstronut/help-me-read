@@ -4,11 +4,14 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThreadPanel } from '@/components/thread/ThreadPanel';
 import { InlineAlert } from '@/components/ui/InlineAlert';
+import { Hint } from '@/components/ui/Hint';
 import { Toast } from '@/components/ui/Toast';
 import { cn } from '@/components/ui/cn';
-import { CheckIcon } from '@/components/ui/icons';
+import { CheckIcon, NoteIcon } from '@/components/ui/icons';
 import type { BookLanguages } from '@/lib/languages';
 import { currentPdfItem, type ContentsItem } from '@/lib/reader/contents';
+import type { ScreenBox } from '@/lib/reader/place-card';
+import { PREFS, readPref, writePref } from '@/lib/reader/reading-prefs';
 import { e2eHooksEnabled } from '@/lib/test-mode';
 import type {
   Action,
@@ -24,7 +27,7 @@ import { HighlightsPanel } from './HighlightsPanel';
 import { NoteEditor } from './NoteEditor';
 import type { ReaderControls } from './reader-controls';
 import { LanguageOptions } from './ReadingSettings';
-import { BESIDE, useMediaQuery } from './useMediaQuery';
+import { BESIDE, TOUCH, useMediaQuery } from './useMediaQuery';
 import { SelectionMenu, type SelectionBox } from './SelectionMenu';
 import { useBookLanguages } from './useBookLanguages';
 
@@ -33,6 +36,12 @@ const PdfReader = dynamic(() => import('./PdfReader'), { ssr: false });
 const EpubReader = dynamic(() => import('./EpubReader'), { ssr: false });
 
 type Current = { selection: ReaderSelection; box: SelectionBox };
+
+/** The highlight in the note editor, and where it was on screen when it opened. */
+type Editing = { highlight: HighlightView; box: ScreenBox | null; focusText: boolean };
+
+/** How long Undo is offered after a delete; the highlight is only deleted on the server after it. */
+const UNDO_MS = 5000;
 
 declare global {
   interface Window {
@@ -105,7 +114,35 @@ async function saveToVocab(selection: ReaderSelection): Promise<boolean> {
   }
 }
 
+/** Deletes a highlight on the server; false when that failed. Never rejects. */
+async function deleteOnServer(highlightId: string): Promise<boolean> {
+  try {
+    // keepalive: a delete sent as the page goes away still arrives.
+    const res = await fetch(`/api/highlights/${highlightId}`, { method: 'DELETE', keepalive: true });
+    return res.ok || res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+/** Where a PDF highlight is drawn now: the box around its marks on the page, or null when it is not drawn. */
+function drawnBox(highlightId: string): ScreenBox | null {
+  const marks = document.querySelectorAll(`[data-highlight-id="${highlightId}"]`);
+  if (marks.length === 0) return null;
+  const box = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+  for (const mark of marks) {
+    const r = mark.getBoundingClientRect();
+    box.top = Math.min(box.top, r.top);
+    box.bottom = Math.max(box.bottom, r.bottom);
+    box.left = Math.min(box.left, r.left);
+    box.right = Math.max(box.right, r.right);
+  }
+  return box;
+}
+
 const NOTICE_MS = 2500;
+/** How long the mouse rests on a highlight before its hint shows. */
+const HINT_DELAY_MS = 400;
 
 type Props = {
   bookId: string;
@@ -122,7 +159,11 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
   const [current, setCurrent] = useState<Current | null>(null);
   const [open, setOpen] = useState<OpenThread | null>(threadId ? { key: 0, threadId } : null);
   const [highlights, setHighlights] = useState<HighlightView[]>([]);
-  const [editing, setEditing] = useState<HighlightView | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  // A deleted highlight, while Undo can still bring it back; its index puts it back in place.
+  const [undo, setUndo] = useState<{ highlight: HighlightView; index: number } | null>(null);
+  const undoRef = useRef(undo);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // The highlights and threads panel. It shares the right side with the thread panel: one at a time.
@@ -131,6 +172,11 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
   const controls = useRef<ReaderControls | null>(null);
   const { languages, choose: chooseLanguage, error: languageError } = useBookLanguages(bookId, initialLanguages);
   const panelsBeside = useMediaQuery(BESIDE);
+  const touch = useMediaQuery(TOUCH);
+  // "Add a note" on hover teaches the feature; once the reader has saved a note it stops.
+  const [hintDone, setHintDone] = useState(() => readPref(PREFS.noteHintDone));
+  const [hint, setHint] = useState<{ x: number; y: number } | null>(null);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Tapping the same overlapping highlights again moves on to the next one.
   const lastTap = useRef<{ ids: string; index: number } | null>(null);
 
@@ -155,6 +201,38 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
   useEffect(() => {
     if (e2eHooksEnabled()) window.__hmrSelection = current?.selection ?? null;
   }, [current]);
+
+  /** Sends the waiting delete now: Undo's time is up, or the page is going away. */
+  const commitDelete = useCallback(() => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = null;
+    const pending = undoRef.current;
+    undoRef.current = null;
+    setUndo(null);
+    if (!pending) return;
+    void deleteOnServer(pending.highlight.id).then((ok) => {
+      if (ok) return;
+      setHighlights((prev) => [...prev, pending.highlight]);
+      setProblem('Could not delete the highlight.');
+    });
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', commitDelete);
+    return () => {
+      window.removeEventListener('pagehide', commitDelete);
+      commitDelete();
+    };
+  }, [commitDelete]);
+
+  // An EPUB's editor hangs where the highlight was when it opened; a new layout moves the text away.
+  const epub = loaded?.format === 'epub';
+  useEffect(() => {
+    if (!editing || !epub) return;
+    const close = () => setEditing(null);
+    window.addEventListener('resize', close);
+    return () => window.removeEventListener('resize', close);
+  }, [editing, epub]);
 
   const onSelection = (selection: ReaderSelection | null, box?: SelectionBox) => {
     setCurrent(selection && box ? { selection, box } : null);
@@ -190,10 +268,49 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     const { selection } = current;
     setCurrent(null);
     setProblem(null);
+    writePref(PREFS.lastHighlightColor, color);
     void addNoteHighlight(selection, color).then((created) => {
       if (created) setHighlights((prev) => [...prev, created]);
       else setProblem('Could not save the highlight.');
     });
+  };
+
+  /** Note in the selection menu: a highlight in the last colour used, with its editor open and the cursor in it. */
+  const onNote = () => {
+    if (!current) return;
+    const { selection, box } = current;
+    setCurrent(null);
+    setProblem(null);
+    void addNoteHighlight(selection, readPref(PREFS.lastHighlightColor)).then((created) => {
+      if (!created) {
+        setProblem('Could not save the highlight.');
+        return;
+      }
+      setHighlights((prev) => [...prev, created]);
+      setEditing({ highlight: created, box, focusText: true });
+    });
+  };
+
+  /** Delete in the note editor: the highlight goes at once, and Undo is offered before the server is told. */
+  const onNoteDeleted = (highlight: HighlightView) => {
+    commitDelete();
+    setEditing(null);
+    const pending = { highlight, index: highlights.findIndex((h) => h.id === highlight.id) };
+    undoRef.current = pending;
+    setUndo(pending);
+    setHighlights((prev) => prev.filter((h) => h.id !== highlight.id));
+    undoTimer.current = setTimeout(commitDelete, UNDO_MS);
+  };
+
+  const undoDelete = () => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = null;
+    const pending = undoRef.current;
+    undoRef.current = null;
+    setUndo(null);
+    if (!pending) return;
+    const { highlight, index } = pending;
+    setHighlights((prev) => [...prev.slice(0, index), highlight, ...prev.slice(index)]);
   };
 
   const openThread = (id: string) => {
@@ -225,7 +342,7 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     highlight.anchor.format === 'pdf' ? (currentPdfItem(pdfContents, highlight.anchor.page)?.label ?? null) : null;
 
   /** Opens the most recent of the tapped highlights, or the next one when the same ones are tapped again. */
-  const onHighlightTap = (tapped: HighlightView[]) => {
+  const onHighlightTap = (tapped: HighlightView[], box?: ScreenBox) => {
     const ids = tapped.map((h) => h.id).join();
     const index = lastTap.current?.ids === ids ? (lastTap.current.index + 1) % tapped.length : 0;
     lastTap.current = { ids, index };
@@ -234,8 +351,22 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
       setEditing(null);
       openThread(highlight.threadId);
     } else {
-      setEditing(highlight);
+      // On a touch screen the keyboard waits for a tap in the box, so the page stays in view.
+      setEditing({ highlight, box: box ?? null, focusText: !touch });
     }
+  };
+
+  /** The mouse rests on a note highlight: one without a note gets "Add a note" above it, after a moment. */
+  const onHighlightHover = (highlight: HighlightView | null, box?: ScreenBox) => {
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+    hintTimer.current = null;
+    setHint(null);
+    const learned = hintDone || highlights.some((h) => h.note);
+    if (!highlight || highlight.note || learned || editing || current) return;
+    hintTimer.current = setTimeout(() => {
+      const where = drawnBox(highlight.id) ?? box;
+      if (where) setHint({ x: (where.left + where.right) / 2, y: where.top });
+    }, HINT_DELAY_MS);
   };
 
   const panel = open && (
@@ -263,24 +394,31 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
           language={languages?.effective.translation ?? null}
           onPick={onPick}
           onColor={onColor}
+          onNote={onNote}
         />
       )}
       {editing && (
         <NoteEditor
-          key={editing.id}
-          highlight={editing}
+          key={editing.highlight.id}
+          highlight={editing.highlight}
+          locate={() => drawnBox(editing.highlight.id) ?? (epub ? editing.box : null)}
+          focusText={editing.focusText}
           onSaved={(saved) => {
             setHighlights((prev) => prev.map((h) => (h.id === saved.id ? saved : h)));
             setEditing(null);
+            if (saved.note) setHintDone(true);
           }}
-          onDeleted={(id) => {
-            setHighlights((prev) => prev.filter((h) => h.id !== id));
-            setEditing(null);
-          }}
+          onDeleted={onNoteDeleted}
           onClose={() => setEditing(null)}
+          onCovered={(pixels) => controls.current?.scrollBy?.(pixels)}
         />
       )}
-      {(problem || notice) && (
+      {hint && !editing && !current && (
+        <Hint at={hint} icon={<NoteIcon size={10} strokeWidth={2} />}>
+          Add a note
+        </Hint>
+      )}
+      {(problem || notice || undo) && (
         // Centred over the book (beside the thread panel on desktop), just above the progress
         // footer; on a PDF, above the floating page bar too.
         <div
@@ -298,6 +436,11 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
           {notice && (
             <Toast icon={<CheckIcon size={14} />} className="pointer-events-auto font-sans">
               {notice}
+            </Toast>
+          )}
+          {undo && (
+            <Toast action={{ label: 'Undo', onClick: undoDelete }} className="pointer-events-auto font-sans">
+              Highlight deleted
             </Toast>
           )}
         </div>
@@ -323,6 +466,7 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     onSelection,
     highlights,
     onHighlightTap,
+    onHighlightHover,
     highlightsOpen: listOpen,
     onHighlights: toggleList,
     languageOptions: languages && (
@@ -336,7 +480,7 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     return (
       <>
         <div className={bookClass}>
-          <EpubReader {...shared} initialCfi={initialCfi} />
+          <EpubReader {...shared} initialCfi={initialCfi} onMove={() => setEditing(null)} />
         </div>
         {menu}
       </>
