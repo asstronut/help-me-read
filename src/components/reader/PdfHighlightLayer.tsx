@@ -31,7 +31,7 @@ export function PdfHighlightLayer({ highlights, hoveredId = null }: { highlights
                 ? {
                     backgroundColor: HIGHLIGHT_HEX[h.color],
                     // A hovered highlight is a little stronger: it can be clicked.
-                    opacity: h.id === hoveredId ? 'calc(var(--highlight-alpha) * 1.6)' : 'var(--highlight-alpha)',
+                    opacity: h.id === hoveredId ? 'calc(var(--highlight-alpha) * 1.35)' : 'var(--highlight-alpha)',
                   }
                 : { borderBottom: `2px dotted ${HIGHLIGHT_INKS[h.color]}` }),
             };

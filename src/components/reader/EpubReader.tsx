@@ -359,12 +359,15 @@ export default function EpubReader({
       if (cancelled) return;
       view = document.createElement('foliate-view') as View;
       view.style.cssText = 'display:block;width:100%;height:100%';
+      // foliate also reports the same place again (after a tap, say): only a new place is a move.
+      let shownCfi: string | null = null;
       view.addEventListener('relocate', (e) => {
         const { cfi, fraction, tocItem } = (e as CustomEvent<RelocateDetail>).detail;
         setCfi(cfi);
         if (typeof fraction === 'number') setFraction(fraction);
         setTocId(tocItem?.id ?? null);
-        onMoveRef.current?.();
+        if (shownCfi !== null && cfi !== shownCfi) onMoveRef.current?.();
+        shownCfi = cfi;
       });
       view.addEventListener('load', (e) => {
         const { doc, index } = (e as CustomEvent<SectionLoadDetail>).detail;
