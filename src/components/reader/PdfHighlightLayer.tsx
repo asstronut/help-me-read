@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { highlightEnd } from '@/lib/reader/highlight-end';
 import type { HighlightView, Rect } from '@/lib/types';
 import { NoteIcon } from '@/components/ui/icons';
 import { HIGHLIGHT_HEX, HIGHLIGHT_INKS, NOTE_MARK_INK } from './highlight-colors';
@@ -62,14 +63,13 @@ function NoteMarks({ highlights }: { highlights: HighlightView[] }) {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 z-[2]">
       {highlights.map((h) => {
-        const rects = pdfRects(h);
-        const last = rects[rects.length - 1];
-        if (h.kind !== 'note' || !h.note || !last) return null;
+        const end = highlightEnd(pdfRects(h));
+        if (h.kind !== 'note' || !h.note || !end) return null;
         return (
           <span
             key={h.id}
             data-note-mark={h.id}
-            style={{ left: percent(last.x + last.w), top: percent(last.y), backgroundColor: HIGHLIGHT_HEX[h.color], color: NOTE_MARK_INK }}
+            style={{ left: percent(end.x), top: percent(end.y), backgroundColor: HIGHLIGHT_HEX[h.color], color: NOTE_MARK_INK }}
             className="absolute flex size-[18px] -translate-x-[7px] -translate-y-[calc(100%-4px)] items-center justify-center rounded-full border-2 border-(--pdf-paper)"
           >
             <NoteIcon size={10} strokeWidth={2.6} />
