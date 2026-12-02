@@ -10,9 +10,11 @@ import { InlineAlert } from '@/components/ui/InlineAlert';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { TapCatcher } from '@/components/ui/TapCatcher';
 import { cn } from '@/components/ui/cn';
-import { ArrowUpIcon, CloseIcon, RefreshIcon } from '@/components/ui/icons';
-import type { Action, ContextScope, ReaderSelection } from '@/lib/types';
-import { BELOW_TOP_BAR } from '@/components/reader/ReaderTopBar';
+import { ArrowRightIcon, ArrowUpIcon, ChevronLeftIcon, CloseIcon, RefreshIcon } from '@/components/ui/icons';
+import { AnchorSchema } from '@/lib/selection/schema';
+import type { Action, Anchor, ContextScope, ReaderSelection } from '@/lib/types';
+import { goToLabel } from '@/components/reader/go-to';
+import { BACK_CLASSES, BELOW_TOP_BAR } from '@/components/reader/ReaderTopBar';
 import { MessageView } from './MessageView';
 import { ModelSwitcher } from './ModelSwitcher';
 
@@ -22,6 +24,10 @@ type Props = {
   onCreated?: () => void;
   /** The thread was deleted with its highlight. */
   onDeleted?: (highlightId: string) => void;
+  /** Goes to the thread's highlight; `closable` is false while closing the panel would lose a question being typed. */
+  onGoTo?: (anchor: Anchor, closable: boolean) => void;
+  /** Back to the list the thread was opened from. */
+  onBack?: () => void;
 } & (
   | { threadId: string; action?: never; selection?: never }
   | { threadId: null; action: Action; selection: ReaderSelection }
@@ -93,11 +99,15 @@ async function createThread(
   }
 }
 
+/** Where the thread's highlight is: its anchor and the label of its segment (a chapter, or "Page n"). */
+type Place = { anchor: Anchor; segmentLabel: string | null };
+
 type Stored = {
   action: Action;
   scope: ContextScope;
   highlightId: string;
   quote: string;
+  place: Place | null;
   messages: ThreadMessage[];
 };
 
@@ -107,10 +117,18 @@ async function loadThread(threadId: string): Promise<Stored | null> {
     const res = await fetch(`/api/threads/${threadId}`);
     if (!res.ok) return null;
     const body = (await res.json()) as {
-      thread?: { action?: unknown; scope?: unknown; highlightId?: unknown; quote?: unknown };
+      thread?: {
+        action?: unknown;
+        scope?: unknown;
+        highlightId?: unknown;
+        quote?: unknown;
+        anchor?: unknown;
+        segmentLabel?: unknown;
+      };
       messages?: unknown;
     };
-    const { action, scope, highlightId, quote } = body.thread ?? {};
+    const { action, scope, highlightId, quote, anchor, segmentLabel } = body.thread ?? {};
+    const parsedAnchor = AnchorSchema.safeParse(anchor);
     if (
       typeof action !== 'string' ||
       !(action in TITLES) ||
@@ -124,6 +142,9 @@ async function loadThread(threadId: string): Promise<Stored | null> {
       scope: scope === 'book' ? 'book' : 'page',
       highlightId,
       quote: typeof quote === 'string' ? quote : '',
+      place: parsedAnchor.success
+        ? { anchor: parsedAnchor.data, segmentLabel: typeof segmentLabel === 'string' ? segmentLabel : null }
+        : null,
       messages: body.messages as ThreadMessage[],
     };
   } catch {
@@ -155,9 +176,10 @@ function describe(error: APICallError): Problem {
 
 /** A thread beside the reader (a bottom sheet on a phone): answers stream in, with follow-ups, re-ask and retry. */
 export function ThreadPanel(props: Props) {
-  const { onClose, onCreated, onDeleted } = props;
+  const { onClose, onCreated, onDeleted, onGoTo, onBack } = props;
   const [threadId, setThreadId] = useState(props.threadId);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [place, setPlace] = useState<Place | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [action, setAction] = useState<Action | null>(props.action ?? null);
@@ -204,6 +226,7 @@ export function ThreadPanel(props: Props) {
     setScope(stored.scope);
     setQuote(stored.quote);
     setHighlightId(stored.highlightId);
+    setPlace(stored.place);
     setThread(stored.messages);
     setLoaded(true);
   }
@@ -264,6 +287,8 @@ export function ThreadPanel(props: Props) {
     setThreadId(created.threadId);
     setHighlightId(created.highlightId);
     onCreated?.();
+    // The new thread's place, with its segment's label, as a reopened thread has it.
+    void loadThread(created.threadId).then((stored) => setPlace(stored?.place ?? null));
     await send(created.threadId, question === null ? {} : { text: question }, question);
   }
 
@@ -352,9 +377,17 @@ export function ThreadPanel(props: Props) {
         className="fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t border-rule bg-panel font-sans text-ink shadow-[0_-8px_24px_var(--shadow)] md:inset-x-auto md:top-0 md:right-0 md:h-dvh md:w-[420px] md:rounded-none md:border-t-0 md:border-l md:shadow-none"
       >
         <header className="flex items-center justify-between gap-2 py-2 pr-2 pl-5 md:pt-4 md:pr-4">
-          <h2 className="text-[11px] font-normal tracking-[0.1em] text-muted uppercase">
-            {action ? TITLES[action] : 'Thread'}
-          </h2>
+          <div className="flex min-w-0 items-center gap-1">
+            {onBack && (
+              <button type="button" onClick={onBack} className={cn(BACK_CLASSES, '-ml-3 px-2 text-[13px] text-ink')}>
+                <ChevronLeftIcon />
+                Back
+              </button>
+            )}
+            <h2 className="text-[11px] font-normal tracking-[0.1em] text-muted uppercase">
+              {action ? TITLES[action] : 'Thread'}
+            </h2>
+          </div>
           <div className="flex items-center">
             {highlightId && !confirmingDelete && (
               <Button variant="danger" onClick={() => setConfirmingDelete(true)} disabled={busy} className="text-[13px]">
@@ -412,6 +445,17 @@ export function ThreadPanel(props: Props) {
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-5 pt-1 pb-5">
             {quoted}
+            {place && onGoTo && (
+              <Button
+                variant="quiet"
+                size="compact"
+                onClick={() => onGoTo(place.anchor, dismissible)}
+                className="-mt-3 -ml-3.5 self-start"
+              >
+                <ArrowRightIcon size={14} />
+                {goToLabel(place.anchor, place.segmentLabel)}
+              </Button>
+            )}
             {thread.map((m) =>
               m.role === 'user' ? (
                 <p key={m.id} className="max-w-[85%] self-end rounded-2xl bg-chip px-3.5 py-2 text-sm break-words">

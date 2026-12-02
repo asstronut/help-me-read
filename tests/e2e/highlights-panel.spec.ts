@@ -72,6 +72,7 @@ async function pdfWithHighlights(page: Page): Promise<string> {
 const panel = (page: Page) => page.getByRole('complementary', { name: 'In this book' });
 const threadPanel = (page: Page) => page.getByRole('complementary', { name: 'Thread', exact: true });
 const bookmark = (page: Page) => page.getByRole('button', { name: 'Highlights and threads' });
+const rows = (page: Page) => panel(page).getByRole('listitem');
 
 test('the bookmark opens the highlights grouped by chapter, with All / Notes / Threads tabs', async ({
   page,
@@ -93,26 +94,27 @@ test('the bookmark opens the highlights grouped by chapter, with All / Notes / T
     'Chapter 2',
     'Chapter 3',
   ]);
-  const links = panel(page).getByRole('link');
-  await expect(links).toHaveText([
+  await expect(rows(page)).toHaveText([
     '“Chapter 1, page 1.”Note · Where it starts.',
     '“Chapter 2, page 3.”Highlight',
     '“Chapter 3, page 5.”Thread · Define',
   ]);
-  // Real links, so one can open in a new tab: ?at=, and ?thread= for a thread.
-  await expect(links.nth(0)).toHaveAttribute('href', new RegExp(`^/read/${bookId}\\?at=`));
-  await expect(links.nth(2)).toHaveAttribute('href', /[?&]thread=/);
+  // A thread is a real link, so it can open in a new tab: ?at= and ?thread=.
+  await expect(panel(page).getByRole('link', { name: /Thread · Define/ })).toHaveAttribute(
+    'href',
+    new RegExp(`^/read/${bookId}\\?at=.*[?&]thread=`),
+  );
 
   await panel(page).getByRole('tab', { name: 'Notes' }).click();
   await expect(panel(page)).toContainText('2 items');
-  await expect(links).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(2);
   await expect(panel(page).getByRole('tabpanel')).toHaveAccessibleName('Notes');
 
   // The arrow keys move between the tabs (and don't turn the page).
   await page.keyboard.press('ArrowRight');
   await expect(panel(page).getByRole('tab', { name: 'Threads' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel(page)).toContainText('1 item');
-  await expect(links).toHaveText(['“Chapter 3, page 5.”Thread · Define']);
+  await expect(rows(page)).toHaveText(['“Chapter 3, page 5.”Thread · Define']);
   await expect(page.getByLabel('Page number')).toHaveValue('1');
 
   await panel(page).getByRole('button', { name: 'Close panel' }).click();
@@ -120,40 +122,124 @@ test('the bookmark opens the highlights grouped by chapter, with All / Notes / T
   await expect(bookmark(page)).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('a click goes to the highlight; a thread opens in place of the list', async ({ page }, testInfo) => {
+test('a thread opens in place of the list and the book stays; Back returns to the list as it was', async ({
+  page,
+}) => {
   const bookId = await pdfWithHighlights(page);
   await page.goto(`/read/${bookId}`);
   await expect(page.getByLabel('Page number')).toHaveValue('1');
 
   await bookmark(page).click();
+  await panel(page).getByRole('tab', { name: 'Threads' }).click();
   await panel(page)
-    .getByRole('link', { name: /Chapter 2, page 3/ })
+    .getByRole('link', { name: /Thread · Define/ })
     .click();
+  await expect(threadPanel(page)).toBeVisible();
+  await expect(threadPanel(page)).toContainText('Chapter 3, page 5.');
+  await expect(panel(page)).toBeHidden();
+  // The book stays where the reader was.
+  await expect(threadPanel(page).getByRole('button', { name: 'Go to page 5' })).toBeVisible();
+  await expect(page.getByLabel('Page number')).toHaveValue('1');
+
+  // Back: the list as it was left (the Threads tab), with the thread's row focused.
+  await threadPanel(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(threadPanel(page)).toBeHidden();
+  await expect(panel(page)).toBeVisible();
+  await expect(panel(page).getByRole('tab', { name: 'Threads' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel(page).getByRole('link', { name: /Thread · Define/ })).toBeFocused();
+  await expect(page.getByLabel('Page number')).toHaveValue('1');
+
+  // One panel at a time: the bookmark also puts the list back in place of the thread.
+  await page.keyboard.press('Enter');
+  await expect(threadPanel(page)).toBeVisible();
+  await bookmark(page).click();
+  await expect(panel(page)).toBeVisible();
+  await expect(threadPanel(page)).toBeHidden();
+
+  // Closing the thread leaves the book where it is.
+  await panel(page)
+    .getByRole('link', { name: /Thread · Define/ })
+    .click();
+  await threadPanel(page).getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(threadPanel(page)).toBeHidden();
+  await expect(page.getByLabel('Page number')).toHaveValue('1');
+});
+
+test("a thread's Go to page moves the book to its highlight", async ({ page }, testInfo) => {
+  const bookId = await pdfWithHighlights(page);
+  await page.goto(`/read/${bookId}`);
+  await expect(page.getByLabel('Page number')).toHaveValue('1');
+
+  await bookmark(page).click();
+  const link = panel(page).getByRole('link', { name: /Thread · Define/ });
+  const threadId = new URL((await link.getAttribute('href'))!, 'http://x').searchParams.get('thread')!;
+  // Answered, so the follow-up box shows.
+  expect((await page.request.post(`/api/threads/${threadId}/chat`, { data: {} })).ok()).toBe(true);
+  await link.click();
+  await threadPanel(page).getByRole('button', { name: 'Go to page 5' }).click();
+  await expect(page.getByLabel('Page number')).toHaveValue('5');
+  if (testInfo.project.name === 'phone') {
+    // On a phone the sheet would hide the highlight, so it gets out of the way.
+    await expect(threadPanel(page)).toBeHidden();
+  } else {
+    await expect(threadPanel(page)).toBeVisible();
+  }
+
+  // Opened another way (a link, a tap on its highlight), the thread has Go to page but no Back.
+  await page.goto(`/read/${bookId}?thread=${threadId}`);
+  await expect(threadPanel(page).getByRole('button', { name: 'Go to page 5' })).toBeVisible();
+  await expect(threadPanel(page).getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
+
+  // A question being typed keeps the panel open, on a phone too.
+  await threadPanel(page).getByRole('button', { name: 'Close', exact: true }).click();
+  await bookmark(page).click();
+  await panel(page)
+    .getByRole('link', { name: /Thread · Define/ })
+    .click();
+  await expect(threadPanel(page)).toContainText('MOCK ANSWER');
+  await threadPanel(page).getByLabel('Follow-up').fill('And this word?');
+  await threadPanel(page).getByRole('button', { name: 'Go to page 5' }).click();
+  await expect(page.getByLabel('Page number')).toHaveValue('5');
+  await expect(threadPanel(page)).toBeVisible();
+  await expect(threadPanel(page).getByLabel('Follow-up')).toHaveValue('And this word?');
+});
+
+test('a highlight or note opens its row in place; its Go to page moves the book', async ({ page }, testInfo) => {
+  const bookId = await pdfWithHighlights(page);
+  await page.goto(`/read/${bookId}`);
+  await expect(page.getByLabel('Page number')).toHaveValue('1');
+
+  await bookmark(page).click();
+  const note = panel(page).getByRole('button', { name: /Chapter 1, page 1/ });
+  const plain = panel(page).getByRole('button', { name: /Chapter 2, page 3/ });
+  await note.click();
+  await expect(note).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel(page)).toContainText('Where it starts.');
+  await expect(panel(page).getByRole('link', { name: 'Go to page 1' })).toHaveAttribute(
+    'href',
+    new RegExp(`^/read/${bookId}\\?at=`),
+  );
+
+  // One row open at a time; the book has not moved.
+  await plain.click();
+  await expect(plain).toHaveAttribute('aria-expanded', 'true');
+  await expect(note).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel(page)).toContainText('No note yet.');
+  await expect(page.getByLabel('Page number')).toHaveValue('1');
+
+  await panel(page).getByRole('link', { name: 'Go to page 3' }).click();
   await expect(page.getByLabel('Page number')).toHaveValue('3');
   await expect(page).toHaveURL(`/read/${bookId}`);
   if (testInfo.project.name === 'phone') {
     // On a phone the list is a sheet over the book, so it gets out of the way.
     await expect(panel(page)).toBeHidden();
-    await bookmark(page).click();
   } else {
     await expect(panel(page)).toBeVisible();
+    await expect(plain).toHaveAttribute('aria-expanded', 'true');
   }
-
-  await panel(page)
-    .getByRole('link', { name: /Thread · Define/ })
-    .click();
-  await expect(page.getByLabel('Page number')).toHaveValue('5');
-  await expect(threadPanel(page)).toBeVisible();
-  await expect(threadPanel(page)).toContainText('Chapter 3, page 5.');
-  await expect(panel(page)).toBeHidden();
-
-  // One panel at a time: the bookmark puts the list back in place of the thread.
-  await bookmark(page).click();
-  await expect(panel(page)).toBeVisible();
-  await expect(threadPanel(page)).toBeHidden();
 });
 
-test('in Whole page a click on a highlight shows the top of its page', async ({ page }, testInfo) => {
+test('in Whole page Go to page shows the top of its page', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Whole page and Fit width differ on a wide window');
   await page.addInitScript(() => localStorage.setItem('hmr.pdfFit', 'page'));
   const bookId = await pdfWithHighlights(page);
@@ -162,8 +248,9 @@ test('in Whole page a click on a highlight shows the top of its page', async ({ 
 
   await bookmark(page).click();
   await panel(page)
-    .getByRole('link', { name: /Chapter 2, page 3/ })
+    .getByRole('button', { name: /Chapter 2, page 3/ })
     .click();
+  await panel(page).getByRole('link', { name: 'Go to page 3' }).click();
   await expect(page.getByLabel('Page number')).toHaveValue('3');
   // The highlight is near the top of its page, so placing it a third of the way down would put the top of the page out of view.
   await expect
@@ -176,7 +263,7 @@ test('in Whole page a click on a highlight shows the top of its page', async ({ 
     .toBeLessThan(1);
 });
 
-test("an EPUB's highlights are grouped by chapter and a click goes to the chapter", async ({ page }) => {
+test("an EPUB's highlights are grouped by chapter; Go to names the chapter", async ({ page }) => {
   const bookId = await addBook(page, 'epub');
   const epubSelection = (seq: number, text: string, cfi: string) => ({
     bookId,
@@ -194,14 +281,31 @@ test("an EPUB's highlights are grouped by chapter and a click goes to the chapte
     'blue',
     'Calm.',
   );
+  const thread = await page.request.post('/api/threads', {
+    data: { bookId, action: 'define', selection: epubSelection(1, 'C2 P1', 'epubcfi(/6/4!/4/4,/1:0,/1:5)'), scope: 'page' },
+  });
+  expect(thread.status()).toBe(201);
   await page.goto(`/read/${bookId}`);
   await expect(page.getByRole('banner')).toContainText('Chapter 1');
 
   await bookmark(page).click();
-  await expect(panel(page).getByRole('heading', { level: 3 })).toHaveText(['Chapter 1', 'Chapter 3']);
+  await expect(panel(page).getByRole('heading', { level: 3 })).toHaveText(['Chapter 1', 'Chapter 2', 'Chapter 3']);
+
+  // A thread opens without turning to its chapter; its button does.
   await panel(page)
-    .getByRole('link', { name: /“quiet river”/ })
+    .getByRole('link', { name: /Thread · Define/ })
     .click();
+  await expect(page.getByRole('banner')).toContainText('Chapter 1');
+  await threadPanel(page).getByRole('button', { name: 'Go to Chapter 2' }).click();
+  await expect(page.getByRole('banner')).toContainText('Chapter 2');
+
+  // A note's row opens in place; its link goes to the chapter.
+  await bookmark(page).click();
+  await panel(page)
+    .getByRole('button', { name: /“quiet river”/ })
+    .click();
+  await expect(page.getByRole('banner')).toContainText('Chapter 2');
+  await panel(page).getByRole('link', { name: 'Go to Chapter 3' }).click();
   await expect(page.getByRole('banner')).toContainText('Chapter 3');
 });
 

@@ -303,10 +303,9 @@ test('with the crop, a link to a highlight opens on its page, and a click in the
   await expect(pageInput(page)).toHaveValue('9');
 
   await page.getByRole('button', { name: 'Highlights and threads' }).click();
-  await page
-    .getByRole('complementary', { name: 'In this book' })
-    .getByRole('link', { name: /Middle of page 3/ })
-    .click();
+  const list = page.getByRole('complementary', { name: 'In this book' });
+  await list.getByRole('button', { name: /Middle of page 3/ }).click();
+  await list.getByRole('link', { name: 'Go to page 3' }).click();
   await expect(pageInput(page)).toHaveValue('3');
   // A side panel made the column narrower on a wide window; wait for the page to be fitted again.
   if (testInfo.project.name === 'desktop') await expectCropped(page, 3);

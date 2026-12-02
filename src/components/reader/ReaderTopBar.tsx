@@ -26,6 +26,14 @@ type Props = {
  */
 export const BELOW_TOP_BAR = 'top-13';
 
+/** A chevron and a word that go back: “‹ Library” here, “‹ Back” in a thread opened from the list. */
+export const BACK_CLASSES = cn(
+  'inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-[10px] transition-colors hover:text-ink',
+  // The same 32px grey as the icon buttons on the right of the bar.
+  insetHover('row'),
+  'focus-visible:outline-2 focus-visible:outline-accent',
+);
+
 /** The bar above the book: back to the Library, the book's title, and the reader's own controls. */
 export function ReaderTopBar({
   title,
@@ -44,12 +52,7 @@ export function ReaderTopBar({
       <div className="flex flex-1 basis-0">
         <Link
           href="/library"
-          className={cn(
-            'inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-[10px] transition-colors hover:text-ink sm:-ml-2 sm:px-2',
-            // The same 32px grey as the icon buttons on the right of the bar.
-            insetHover('row'),
-            'focus-visible:outline-2 focus-visible:outline-accent',
-          )}
+          className={cn(BACK_CLASSES, 'sm:-ml-2 sm:px-2')}
         >
           <ChevronLeftIcon />
           {/* Just the chevron on a phone, to leave room for the title; the name stays "Library". */}
