@@ -51,9 +51,12 @@ declare global {
 
 type Loaded = { title: string; format: BookFormat; fileUrl: string; location: ReadingLocation | null };
 
-/** The thread in the panel: an existing one, or a new one on the picked selection. Each opening gets its own key. */
+/**
+ * The thread in the panel: an existing one, or a new one on the picked selection. Each opening gets its own key.
+ * One opened from the highlights list keeps the list behind it, for Back.
+ */
 type OpenThread = { key: number } & (
-  | { threadId: string }
+  | { threadId: string; fromList: boolean }
   | { threadId: null; action: Action; selection: ReaderSelection }
 );
 
@@ -157,7 +160,7 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
   const [current, setCurrent] = useState<Current | null>(null);
-  const [open, setOpen] = useState<OpenThread | null>(threadId ? { key: 0, threadId } : null);
+  const [open, setOpen] = useState<OpenThread | null>(threadId ? { key: 0, threadId, fromList: false } : null);
   const [highlights, setHighlights] = useState<HighlightView[]>([]);
   const [editing, setEditing] = useState<Editing | null>(null);
   // A deleted highlight, while Undo can still bring it back; its index puts it back in place.
@@ -313,21 +316,31 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     setHighlights((prev) => [...prev.slice(0, index), highlight, ...prev.slice(index)]);
   };
 
-  const openThread = (id: string) => {
+  const openThread = (id: string, fromList = false) => {
     setListOpen(false);
-    setOpen((prev) => ({ key: (prev?.key ?? 0) + 1, threadId: id }));
+    setOpen((prev) => ({ key: (prev?.key ?? 0) + 1, threadId: id, fromList }));
+  };
+
+  /** Back from a thread opened from the list: the list as it was left. */
+  const backToList = () => {
+    setOpen(null);
+    setListOpen(true);
+  };
+
+  /**
+   * Goes to a highlight from a panel. On a phone the panel is a sheet over the book that would hide
+   * it, so the panel closes, unless closing would lose something (a question being typed).
+   */
+  const goTo = (anchor: Anchor, closable = true) => {
+    controls.current?.goTo(anchor);
+    if (panelsBeside || !closable) return;
+    setOpen(null);
+    setListOpen(false);
   };
 
   const toggleList = () => {
     setOpen(null);
     setListOpen((o) => !o);
-  };
-
-  /** Goes to the highlight; a thread opens in place of the list. On a phone the list (a sheet over the book) closes. */
-  const jumpTo = (highlight: HighlightView) => {
-    controls.current?.goTo(highlight.anchor);
-    if (highlight.threadId) openThread(highlight.threadId);
-    else if (!panelsBeside) setListOpen(false);
   };
 
   /** A link to the highlight, for opening it in a new tab: `?at=`, and `?thread=` for a thread. */
@@ -380,6 +393,8 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
       {...(open.threadId === null
         ? { threadId: null, action: open.action, selection: open.selection }
         : { threadId: open.threadId })}
+      onBack={open.threadId !== null && open.fromList ? backToList : undefined}
+      onGoTo={goTo}
       onClose={() => setOpen(null)}
     />
   );
@@ -446,12 +461,14 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
         </div>
       )}
       {panel}
-      {listOpen && (
+      {(listOpen || (open?.threadId && open.fromList)) && (
         <HighlightsPanel
+          hidden={!listOpen}
           highlights={highlights}
           chapterOf={chapterOf}
           hrefOf={hrefOf}
-          onJump={jumpTo}
+          onOpenThread={(threadId) => openThread(threadId, true)}
+          onGoTo={(highlight) => goTo(highlight.anchor)}
           onClose={() => setListOpen(false)}
         />
       )}

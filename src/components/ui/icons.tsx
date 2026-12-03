@@ -99,6 +99,13 @@ export const MoreVerticalIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** An arrow pointing right: go there. */
+export const ArrowRightIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Icon>
+);
+
 /** An arrow pointing up: send. */
 export const ArrowUpIcon = (props: IconProps) => (
   <Icon {...props}>

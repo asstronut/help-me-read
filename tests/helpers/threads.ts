@@ -35,7 +35,7 @@ export const PDF_SEGMENTS: Segment[] = [
   { seq: 2, label: 'Page 3', paragraphs: ['Final page.'] },
 ];
 
-const PDF_ANCHOR = { format: 'pdf', page: 1, rects: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.02 }] };
+export const PDF_ANCHOR = { format: 'pdf', page: 1, rects: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.02 }] };
 const EPUB_ANCHOR = { format: 'epub', cfi: 'epubcfi(/6/2!/4/2/1:0)' };
 
 export async function signedInOwner(): Promise<Api> {

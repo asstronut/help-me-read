@@ -1,13 +1,15 @@
 'use client';
 
 import { compare as compareCfi } from 'foliate-js/epubcfi.js';
-import { useId, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { buttonClasses } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { TapCatcher } from '@/components/ui/TapCatcher';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { cn } from '@/components/ui/cn';
-import { CloseIcon } from '@/components/ui/icons';
+import { ArrowRightIcon, ChevronDownIcon, CloseIcon } from '@/components/ui/icons';
 import type { Action, HighlightView } from '@/lib/types';
+import { goToLabel } from './go-to';
 import { HIGHLIGHT_HEX, HIGHLIGHT_INKS } from './highlight-colors';
 import { BELOW_TOP_BAR } from './ReaderTopBar';
 
@@ -31,13 +33,17 @@ const ACTION_NAMES: Record<Action, string> = {
 };
 
 type Props = {
+  /** Kept out of sight behind a thread opened from it, so Back finds the same tab, scroll and open row. */
+  hidden?: boolean;
   highlights: HighlightView[];
   /** The chapter a highlight is in, when the reader knows better than its segment label (a PDF's bookmarks). */
   chapterOf: (highlight: HighlightView) => string | null;
   /** The link to a highlight (`?at=`, plus `?thread=` for a thread), for opening it in a new tab. */
   hrefOf: (highlight: HighlightView) => string;
-  /** Goes to the highlight (and opens its thread). */
-  onJump: (highlight: HighlightView) => void;
+  /** Opens a thread in place of the list; the book stays where it is. */
+  onOpenThread: (threadId: string) => void;
+  /** Goes to a highlight or note from its open row. */
+  onGoTo: (highlight: HighlightView) => void;
   onClose: () => void;
 };
 
@@ -75,30 +81,55 @@ function meta(h: HighlightView): string {
   return h.note ? `Note · ${h.note}` : 'Highlight';
 }
 
-/** "In this book": the book's highlights, notes and threads; a click goes to one. */
-export function HighlightsPanel({ highlights, chapterOf, hrefOf, onJump, onClose }: Props) {
+/** A click with a modifier (a new tab or window) keeps its usual meaning. */
+const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
+/**
+ * "In this book": the book's highlights, notes and threads. A thread opens in place of the list; a
+ * highlight or note opens its row, with a link that goes to it. Neither moves the book by itself.
+ */
+export function HighlightsPanel({ hidden = false, highlights, chapterOf, hrefOf, onOpenThread, onGoTo, onClose }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
+  /** The one highlight or note row that is open. */
+  const [openId, setOpenId] = useState<string | null>(null);
+  /** The thread last opened from the list: back from it, its row takes the focus. */
+  const left = useRef<HTMLAnchorElement | null>(null);
   const id = useId();
   const headingId = `${id}-heading`;
+
+  useEffect(() => {
+    if (!hidden) left.current?.focus();
+  }, [hidden]);
   const shown = highlights.filter(
     (h) => filter === 'all' || (filter === 'notes' ? h.kind === 'note' : h.kind === 'thread'),
   );
   const groups = groupByChapter(shown, chapterOf);
 
-  function onClick(e: MouseEvent, h: HighlightView) {
-    // A click with a modifier (a new tab or window) keeps its usual meaning.
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  function openThread(e: MouseEvent<HTMLAnchorElement>, threadId: string) {
+    if (!plainClick(e)) return;
     e.preventDefault();
-    onJump(h);
+    left.current = e.currentTarget;
+    onOpenThread(threadId);
+  }
+
+  function goTo(e: MouseEvent, h: HighlightView) {
+    if (!plainClick(e)) return;
+    e.preventDefault();
+    onGoTo(h);
   }
 
   return (
     <>
       {/* On a phone the panel is a sheet over the book: a tap on the book above it closes it. */}
-      <TapCatcher onTap={onClose} className={cn(BELOW_TOP_BAR, 'z-39 md:hidden')} />
+      {!hidden && <TapCatcher onTap={onClose} className={cn(BELOW_TOP_BAR, 'z-39 md:hidden')} />}
+      {/* Hidden by visibility, not display, so its scroll position survives. */}
       <aside
         aria-labelledby={headingId}
-        className="fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t border-rule bg-panel font-sans text-ink shadow-[0_-8px_24px_var(--shadow)] md:inset-x-auto md:top-0 md:right-0 md:h-dvh md:w-[420px] md:rounded-none md:border-t-0 md:border-l md:shadow-none"
+        inert={hidden}
+        className={cn(
+          hidden && 'invisible',
+          'fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t border-rule bg-panel font-sans text-ink shadow-[0_-8px_24px_var(--shadow)] md:inset-x-auto md:top-0 md:right-0 md:h-dvh md:w-[420px] md:rounded-none md:border-t-0 md:border-l md:shadow-none',
+        )}
       >
         <header className="flex flex-col gap-3 pt-2 pr-2 pb-3 pl-5 md:pt-4 md:pr-4">
           <div className="flex items-center justify-between">
@@ -134,31 +165,86 @@ export function HighlightsPanel({ highlights, chapterOf, hrefOf, onJump, onClose
                 {chapter}
               </h3>
               <ul>
-                {items.map((h) => (
-                  <li key={h.id} className="border-b border-rule">
-                    <a
-                      href={hrefOf(h)}
-                      onClick={(e) => onClick(e, h)}
-                      className="flex gap-3 rounded-lg py-3 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="mt-[7px] size-2.5 shrink-0 rounded-full"
-                        style={{
-                          background: h.kind === 'thread' ? HIGHLIGHT_INKS[h.color] : HIGHLIGHT_HEX[h.color],
-                        }}
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="line-clamp-3 font-serif text-[15px] leading-normal break-words text-ink">
-                          “{h.quote}”
+                {items.map((h) => {
+                  const dot = (
+                    <span
+                      aria-hidden="true"
+                      className="mt-[7px] size-2.5 shrink-0 rounded-full"
+                      style={{
+                        background: h.kind === 'thread' ? HIGHLIGHT_INKS[h.color] : HIGHLIGHT_HEX[h.color],
+                      }}
+                    />
+                  );
+                  if (h.threadId !== null) {
+                    const threadId = h.threadId;
+                    return (
+                      <li key={h.id} className="border-b border-rule">
+                        <a
+                          href={hrefOf(h)}
+                          onClick={(e) => openThread(e, threadId)}
+                          className="flex gap-3 rounded-lg py-3 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-accent"
+                        >
+                          {dot}
+                          <span className="flex min-w-0 flex-1 flex-col gap-1">
+                            <span className="line-clamp-3 font-serif text-[15px] leading-normal break-words text-ink">
+                              “{h.quote}”
+                            </span>
+                            <span className="line-clamp-2 text-[13px] leading-snug break-words text-muted">
+                              {meta(h)}
+                            </span>
+                          </span>
+                        </a>
+                      </li>
+                    );
+                  }
+                  const open = openId === h.id;
+                  const detailId = `${id}-${h.id}`;
+                  return (
+                    <li key={h.id} className="border-b border-rule">
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={open ? detailId : undefined}
+                        onClick={() => setOpenId(open ? null : h.id)}
+                        className="flex w-full cursor-pointer gap-3 rounded-lg py-3 text-left transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-accent"
+                      >
+                        {dot}
+                        <span className="flex min-w-0 flex-1 flex-col gap-1">
+                          <span
+                            className={cn(
+                              'font-serif text-[15px] leading-normal break-words text-ink',
+                              !open && 'line-clamp-3',
+                            )}
+                          >
+                            “{h.quote}”
+                          </span>
+                          <span className={cn('text-[13px] leading-snug break-words text-muted', !open && 'line-clamp-2')}>
+                            {open ? (h.note ? 'Note' : 'Highlight') : meta(h)}
+                          </span>
                         </span>
-                        <span className="line-clamp-2 text-[13px] leading-snug break-words text-muted">
-                          {meta(h)}
-                        </span>
-                      </span>
-                    </a>
-                  </li>
-                ))}
+                        <ChevronDownIcon
+                          size={16}
+                          className={cn('mt-1 shrink-0 text-muted transition-transform', open && 'rotate-180')}
+                        />
+                      </button>
+                      {open && (
+                        <div id={detailId} className="flex flex-col gap-1 pb-3 pl-[22px]">
+                          <p className="text-sm leading-normal break-words whitespace-pre-wrap text-ink">
+                            {h.note ?? 'No note yet.'}
+                          </p>
+                          <a
+                            href={hrefOf(h)}
+                            onClick={(e) => goTo(e, h)}
+                            className={buttonClasses('quiet', '-ml-3.5 self-start', 'compact')}
+                          >
+                            <ArrowRightIcon size={14} />
+                            {goToLabel(h.anchor, h.segmentLabel)}
+                          </a>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}
