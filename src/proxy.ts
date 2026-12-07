@@ -7,7 +7,7 @@ import type { Database } from '@/lib/supabase/database.types';
 // session themselves (requireUser) and answer 401/403.
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  if (pathname === '/login' || pathname.startsWith('/api/') || pathname.startsWith('/auth/')) {
+  if (pathname === '/login' || pathname.startsWith('/api/')) {
     return NextResponse.next();
   }
   let res = NextResponse.next({ request: req });

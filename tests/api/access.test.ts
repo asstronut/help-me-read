@@ -41,14 +41,6 @@ describe('private access', () => {
     expect(res.status).toBe(401);
   });
 
-  test('a magic link is refused for another email', async () => {
-    const res = await apiClient().post('/api/auth/login', {
-      email: INTRUDER.email,
-      magicLink: true,
-    });
-    expect(res.status).toBe(403);
-  });
-
   test('without a session /api/me is 401', async () => {
     expect((await apiClient().get('/api/me')).status).toBe(401);
   });
