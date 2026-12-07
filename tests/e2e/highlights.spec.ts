@@ -238,7 +238,6 @@ test('a thread on a selection across a page break is underlined on its start pag
     const box = (await mark.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(pageBox.y);
     expect(box.y + box.height).toBeLessThanOrEqual(pageBox.y + pageBox.height);
-    await expect(mark).toHaveCSS('border-bottom-style', 'dotted');
   }
 });
 

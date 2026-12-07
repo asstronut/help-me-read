@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { highlightEnd } from '@/lib/reader/highlight-end';
 import type { HighlightView, Rect } from '@/lib/types';
 import { NoteIcon } from '@/components/ui/icons';
-import { HIGHLIGHT_HEX, HIGHLIGHT_INKS, NOTE_MARK_INK } from './highlight-colors';
+import { HIGHLIGHT_HEX, NOTE_MARK_INK, THREAD_UNDERLINE } from './highlight-colors';
 
 const pdfRects = (h: HighlightView): Rect[] => (h.anchor.format === 'pdf' ? h.anchor.rects : []);
 
@@ -10,7 +10,7 @@ const percent = (n: number) => `${n * 100}%`;
 
 /**
  * One page's highlights, drawn inside the rendered page: rects are fractions of the page, so the
- * boxes follow it at any zoom. Notes are filled; threads get a dotted underline. Taps are found by
+ * boxes follow it at any zoom. Notes are filled; threads get a faint underline. Taps are found by
  * `highlightsAt`, so the boxes never get in the way of selecting text.
  *
  * The tints multiply onto white paper, so the text stays dark. Dark inverts the page to black
@@ -34,7 +34,7 @@ export function PdfHighlightLayer({ highlights, hoveredId = null }: { highlights
                     // A hovered highlight is a little stronger: it can be clicked.
                     opacity: h.id === hoveredId ? 'calc(var(--highlight-alpha) * 1.35)' : 'var(--highlight-alpha)',
                   }
-                : { borderBottom: `2px dotted ${HIGHLIGHT_INKS[h.color]}` }),
+                : { borderBottom: `1px solid ${THREAD_UNDERLINE}` }),
             };
             return (
               <div

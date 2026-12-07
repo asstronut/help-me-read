@@ -25,7 +25,7 @@ import { useShownTheme } from '@/lib/settings/theme-client';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
 import type { ReaderControls } from './reader-controls';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
-import { HIGHLIGHT_HEX, HIGHLIGHT_INKS, NOTE_MARK_INK } from './highlight-colors';
+import { HIGHLIGHT_HEX, NOTE_MARK_INK, THREAD_UNDERLINE } from './highlight-colors';
 import { PageTurnEdge } from './PageTurnEdge';
 import { ProgressFooter } from './ProgressFooter';
 import { ReaderTopBar } from './ReaderTopBar';
@@ -441,11 +441,14 @@ export default function EpubReader({
         draw((rects) => {
           const g = document.createElementNS(SVG_NS, 'g');
           for (const h of ordered) {
-            g.append(
-              h.kind === 'thread'
-                ? Overlayer.underline(rects, { color: HIGHLIGHT_INKS[h.color], width: 2 })
-                : Overlayer.highlight(rects, { color: HIGHLIGHT_HEX[h.color] }),
-            );
+            if (h.kind === 'note') {
+              g.append(Overlayer.highlight(rects, { color: HIGHLIGHT_HEX[h.color] }));
+              continue;
+            }
+            // The fill attribute cannot read a CSS variable; the style can, so it follows the theme.
+            const underline = Overlayer.underline(rects, { width: 1 });
+            underline.style.fill = THREAD_UNDERLINE;
+            g.append(underline);
           }
           const mark = noted && noteMark(rects, HIGHLIGHT_HEX[noted.color]);
           if (mark) g.append(mark);

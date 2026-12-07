@@ -10,7 +10,7 @@ import { cn } from '@/components/ui/cn';
 import { ArrowRightIcon, ChevronDownIcon, CloseIcon } from '@/components/ui/icons';
 import type { Action, HighlightView } from '@/lib/types';
 import { goToLabel } from './go-to';
-import { HIGHLIGHT_HEX, HIGHLIGHT_INKS } from './highlight-colors';
+import { HIGHLIGHT_HEX, THREAD_MARKER } from './highlight-colors';
 import { BELOW_TOP_BAR } from './ReaderTopBar';
 
 type Filter = 'all' | 'notes' | 'threads';
@@ -171,7 +171,7 @@ export function HighlightsPanel({ hidden = false, highlights, chapterOf, hrefOf,
                       aria-hidden="true"
                       className="mt-[7px] size-2.5 shrink-0 rounded-full"
                       style={{
-                        background: h.kind === 'thread' ? HIGHLIGHT_INKS[h.color] : HIGHLIGHT_HEX[h.color],
+                        background: h.kind === 'thread' ? THREAD_MARKER : HIGHLIGHT_HEX[h.color],
                       }}
                     />
                   );
