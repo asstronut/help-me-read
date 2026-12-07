@@ -414,6 +414,48 @@ async function settledWordCentre(page: Page, frame: Frame, marker: string, word:
 
 const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 
+/**
+ * The Thread markers beside the chapter's lines, whether their layer has been drawn, and how many
+ * washes there are. foliate draws in a closed shadow root, so they are reached through its view.
+ */
+async function epubMarks(page: Page): Promise<{ drawn: boolean; markers: { count: number; box: Box }[]; washes: number }> {
+  return page.evaluate(() => {
+    type Shown = { overlayer?: { element: SVGSVGElement } };
+    const view = document.querySelector('foliate-view') as (Element & { renderer: { getContents(): Shown[] } }) | null;
+    const overlay = view?.renderer.getContents()[0]?.overlayer?.element;
+    const layer = overlay?.querySelector('[data-thread-markers]');
+    return {
+      drawn: Boolean(layer),
+      markers: [...(layer?.querySelectorAll('[data-thread-marker]') ?? [])].map((m) => {
+        const r = m.getBoundingClientRect();
+        return {
+          count: Number(m.getAttribute('data-thread-count')),
+          box: { x: r.left, y: r.top, width: r.width, height: r.height },
+        };
+      }),
+      washes: overlay?.querySelectorAll('[data-thread-open]').length ?? 0,
+    };
+  });
+}
+
+/** The one marker's centre once the chapter has stopped moving (opening the panel re-lays it out on desktop). */
+async function settledMarkerCentre(page: Page) {
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const { markers } = await epubMarks(page);
+        const now = JSON.stringify(markers);
+        const same = now === last && markers.length === 1;
+        last = now;
+        return same;
+      },
+      { intervals: [250] },
+    )
+    .toBe(true);
+  return centre((await epubMarks(page)).markers[0].box);
+}
+
 async function selectInParagraph(frame: Frame, marker: string, word: string) {
   await frame.evaluate(
     ({ marker, word }) => {
@@ -505,6 +547,122 @@ test('a note and a thread on the same EPUB words are both reachable', async ({ p
   const again = await settledWordCentre(page, frame, 'P6', 'bridges');
   await page.mouse.click(again.x, again.y);
   await expect(editor(page).getByRole('button', { name: 'Pink' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+/** Starts a thread with `action` on `word` in paragraph `marker`, waits for its answer, and closes it. */
+async function epubThread(page: Page, frame: Frame, marker: string, word: string, action: string) {
+  await selectInParagraph(frame, marker, word);
+  await menu(page).getByRole('group', { name: 'Actions' }).getByRole('button', { name: action }).click();
+  await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await expect(panel(page)).toHaveCount(0);
+}
+
+test('two threads on one EPUB line share a marker with their count, and its taps open each in turn', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', "a phone's margin is too narrow for markers at the default line width");
+  const frame = await openEpub(page);
+  await epubWordOnScreen(page, frame, 'P6', 'stone');
+  // "stone bridges" is on P6's first line.
+  await epubThread(page, frame, 'P6', 'stone', 'Define');
+  await epubThread(page, frame, 'P6', 'bridges', 'Explain');
+  await expect.poll(async () => (await epubMarks(page)).markers.map((m) => m.count)).toEqual([2]);
+
+  // Beside the line, left of its first word.
+  const line = await epubWordBox(page, frame, 'P6', 'P6');
+  const { x, y } = await settledMarkerCentre(page);
+  expect(y).toBeGreaterThan(line.y);
+  expect(y).toBeLessThan(line.y + line.height);
+  expect(x).toBeLessThan(line.x);
+
+  // The most recent first, with its words washed while it is open; the next tap opens the other.
+  await page.mouse.click(x, y);
+  await expect(panel(page)).toContainText('“bridges”');
+  await expect.poll(async () => (await epubMarks(page)).washes).toBe(1);
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await expect.poll(async () => (await epubMarks(page)).washes).toBe(0);
+  const again = await settledMarkerCentre(page);
+  await page.mouse.click(again.x, again.y);
+  await expect(panel(page)).toContainText('“stone”');
+
+  // Deleting one leaves the line's marker with the other.
+  await panel(page).getByRole('button', { name: 'Delete thread' }).click();
+  await panel(page).getByRole('button', { name: 'Yes, delete' }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(async () => (await epubMarks(page)).markers.map((m) => m.count)).toEqual([1]);
+});
+
+test('on a phone with the wide line width, a thread has no marker and its underline still opens it', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone', 'the phone project has the phone size');
+  await page.addInitScript(() => localStorage.setItem('hmr.lineWidth', 'wide'));
+  const frame = await openEpub(page);
+  await epubThread(page, frame, 'P1', 'quiet', 'Define');
+
+  await expect.poll(() => epubMarks(page)).toMatchObject({ drawn: true, markers: [] });
+  const word = await settledWordCentre(page, frame, 'P1', 'quiet');
+  await page.mouse.click(word.x, word.y);
+  await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+});
+
+/** A tablet held sideways (an 11-inch iPad), used with a finger: the text in two columns. */
+test.describe('on a tablet', () => {
+  test.use({ viewport: { width: 1194, height: 834 }, hasTouch: true });
+  test.beforeEach(({}, info) => test.skip(info.project.name !== 'desktop', 'the desktop project runs the tablet tests'));
+
+  test('a tap on a marker in the left margin opens its thread and does not turn back a page', async ({ page }) => {
+    const frame = await openEpub(page);
+    // Past the first page, so there is a page to turn back to.
+    await epubWordOnScreen(page, frame, 'P10', 'P10');
+    const book = (await page.locator('foliate-view').boundingBox())!;
+    const frameBox = (await (await frame.frameElement()).boundingBox())!;
+    // A paragraph that starts on this page's left column, and its second word.
+    const [marker, word] = await frame.evaluate(
+      ({ left, right, top, bottom }) => {
+        for (const p of document.querySelectorAll('p')) {
+          const range = document.createRange();
+          range.selectNodeContents(p.firstChild!);
+          const r = range.getClientRects()[0];
+          if (r && r.left > left && r.right < right && r.top > top && r.bottom < bottom) return p.textContent!.split(' ');
+        }
+        throw new Error('no paragraph starts in the left column');
+      },
+      {
+        left: book.x - frameBox.x,
+        right: book.x + book.width / 2 - frameBox.x,
+        top: book.y - frameBox.y,
+        bottom: book.y + book.height - frameBox.y,
+      },
+    );
+    expect(marker).not.toBe('P1');
+    await epubThread(page, frame, marker, word, 'Define');
+
+    const at = await settledMarkerCentre(page);
+    // In the left third, where a tap would otherwise turn back a page.
+    expect(at.x).toBeLessThan(book.x + book.width / 3);
+    const before = await epubWordBox(page, frame, marker, word);
+    await page.touchscreen.tap(at.x, at.y);
+    await expect(panel(page)).toContainText(`“${word}”`);
+
+    // Closing the panel lays the book out as before: on the same page, so the words are where they were.
+    await panel(page).getByRole('button', { name: 'Close' }).click();
+    let last = '';
+    await expect
+      .poll(
+        async () => {
+          const now = JSON.stringify(await epubWordBox(page, frame, marker, word));
+          const same = now === last;
+          last = now;
+          return same;
+        },
+        { intervals: [250] },
+      )
+      .toBe(true);
+    const after = await epubWordBox(page, frame, marker, word);
+    expect(Math.abs(after.x - before.x)).toBeLessThan(2);
+  });
 });
 
 /** Opens a Define thread on "Ephemeral" (page 2) and returns its id once answered. */

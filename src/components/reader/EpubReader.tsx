@@ -23,9 +23,10 @@ import { watchPageTaps, watchTaps } from '@/lib/selection/tap';
 import { watchSelection } from '@/lib/selection/watch';
 import { useShownTheme } from '@/lib/settings/theme-client';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
+import { THREAD_ICON_PATH } from '@/components/ui/icons';
 import type { ReaderControls } from './reader-controls';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
-import { HIGHLIGHT_HEX, NOTE_MARK_INK, THREAD_UNDERLINE } from './highlight-colors';
+import { HIGHLIGHT_HEX, NOTE_MARK_INK, THREAD_MARKER, THREAD_UNDERLINE, THREAD_WASH } from './highlight-colors';
 import { PageTurnEdge } from './PageTurnEdge';
 import { ProgressFooter } from './ProgressFooter';
 import { ReaderTopBar } from './ReaderTopBar';
@@ -33,6 +34,14 @@ import { ReadingSettings, TypographyOptions } from './ReadingSettings';
 import type { SelectionBox } from './SelectionMenu';
 import { MOUSE, SM, TOUCH, useMediaQuery } from './useMediaQuery';
 import { usePositionSaver } from './usePositionSaver';
+import {
+  MARKER_AIR,
+  MARKER_SIZE,
+  markerTarget,
+  threadMarkers,
+  type Box,
+  type ThreadMarker,
+} from './thread-markers';
 
 type Props = {
   bookId: string;
@@ -41,6 +50,8 @@ type Props = {
   initialCfi: string | null;
   onSelection: (selection: ReaderSelection | null, box?: SelectionBox) => void;
   highlights: HighlightView[];
+  /** The thread open in the panel: its words get a wash. */
+  openThreadId: string | null;
   /** The highlights under a tap, most recent first, and where their words are on screen. */
   onHighlightTap: (highlights: HighlightView[], box: SelectionBox) => void;
   /** The note highlight under the mouse and where its words are, or null when it leaves (a mouse only). */
@@ -190,7 +201,9 @@ function byCfi(highlights: HighlightView[]): Map<string, HighlightView[]> {
   return map;
 }
 
-const looks = (group: HighlightView[]) => group.map((h) => `${h.id}:${h.kind}:${h.color}:${Boolean(h.note)}`).join();
+/** What decides how a group is drawn; a change in it draws the group again. */
+const looks = (group: HighlightView[], openThreadId: string | null) =>
+  group.map((h) => `${h.id}:${h.kind}:${h.color}:${Boolean(h.note)}:${h.threadId === openThreadId}`).join();
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -232,6 +245,78 @@ function noteMark(rects: DOMRect[], color: string): SVGElement | null {
   return g;
 }
 
+/** The open thread's wash: its words' boxes, filled with the accent's tint. */
+function wash(rects: readonly Box[]): SVGElement {
+  const g = document.createElementNS(SVG_NS, 'g');
+  g.setAttribute('data-thread-open', '');
+  g.style.fill = THREAD_WASH;
+  for (const { left, top, right, bottom } of rects) {
+    const rect = document.createElementNS(SVG_NS, 'rect');
+    rect.setAttribute('x', String(left));
+    rect.setAttribute('y', String(top));
+    rect.setAttribute('width', String(right - left));
+    rect.setAttribute('height', String(bottom - top));
+    g.append(rect);
+  }
+  return g;
+}
+
+/**
+ * The chapter's columns, in the overlay's coordinates: the left edge of the column an x is in,
+ * and the margin left of each column. foliate pads the chapter by half its column gap and sets
+ * the columns a page's width / their number apart, so each column has half the gap free on its left.
+ */
+function columnsOf(doc: Document): { columnLeft: (x: number) => number; lane: number } {
+  const style = (doc.defaultView ?? window).getComputedStyle(doc.documentElement);
+  const padding = parseFloat(style.paddingLeft);
+  const gap = parseFloat(style.columnGap) || 0;
+  const page = parseFloat(style.width);
+  const count = Math.max(1, Math.floor((page - 2 * padding + gap) / (parseFloat(style.columnWidth) + gap)));
+  const pitch = page / count;
+  return { columnLeft: (x) => padding + Math.floor((x - padding + gap / 2) / pitch) * pitch, lane: gap / 2 };
+}
+
+/**
+ * A Thread marker: a speech bubble beside its line, MARKER_AIR left of the text; for a line with
+ * several Threads, filled, with how many. Drawn as the PDF reader's MarkerIcon is.
+ */
+function markerIcon(marker: ThreadMarker): SVGElement {
+  const count = marker.threadIds.length;
+  const g = document.createElementNS(SVG_NS, 'g');
+  g.setAttribute('data-thread-marker', marker.threadIds.join(' '));
+  g.setAttribute('data-thread-count', String(count));
+  const x = marker.columnLeft - MARKER_AIR - MARKER_SIZE;
+  const y = (marker.top + marker.bottom - MARKER_SIZE) / 2;
+  g.setAttribute('transform', `translate(${x} ${y}) scale(${MARKER_SIZE / 24})`);
+  const bubble = document.createElementNS(SVG_NS, 'path');
+  bubble.setAttribute('d', THREAD_ICON_PATH);
+  bubble.setAttribute('stroke-width', '2');
+  bubble.setAttribute('stroke-linejoin', 'round');
+  bubble.setAttribute('stroke-linecap', 'round');
+  // Styles, not attributes: only a style can read the theme's CSS variables.
+  bubble.style.stroke = THREAD_MARKER;
+  bubble.style.fill = count > 1 ? THREAD_MARKER : 'none';
+  g.append(bubble);
+  if (count > 1) {
+    const label = document.createElementNS(SVG_NS, 'text');
+    for (const [name, value] of Object.entries({
+      x: '12',
+      y: '10.5',
+      'text-anchor': 'middle',
+      'dominant-baseline': 'central',
+      'font-size': '13',
+      'font-weight': '700',
+    })) {
+      label.setAttribute(name, value);
+    }
+    label.style.fill = 'var(--bg)';
+    label.style.fontFamily = 'var(--font-geist-sans), sans-serif';
+    label.textContent = String(count);
+    g.append(label);
+  }
+  return g;
+}
+
 /**
  * What a tap on the text does, by where it lands across the book: the left third turns back, the
  * right third forward (goLeft and goRight follow the book's direction), the middle shows or hides
@@ -250,6 +335,7 @@ export default function EpubReader({
   initialCfi,
   onSelection,
   highlights,
+  openThreadId,
   onHighlightTap,
   onHighlightHover,
   onMove,
@@ -292,8 +378,15 @@ export default function EpubReader({
   const canHover = useMediaQuery(MOUSE);
   const canHoverRef = useRef(canHover);
   const highlightsRef = useRef(highlights);
-  // What the view has been asked to draw, by CFI, oldest first.
+  const openThreadIdRef = useRef(openThreadId);
+  // What the view has been asked to draw, by CFI, oldest first, and the thread that was open then.
   const drawnRef = useRef(new Map<string, HighlightView[]>());
+  const drawnOpenRef = useRef<string | null>(null);
+  // Where each thread annotation in the shown section was last drawn, by CFI: its markers go beside it.
+  const threadRectsRef = useRef(new Map<string, Box[]>());
+  // The markers drawn now, and the margin they were drawn in, for finding the one under a tap.
+  const markersRef = useRef<{ markers: ThreadMarker[]; lane: number }>({ markers: [], lane: 0 });
+  const markerFrameRef = useRef(0);
   useEffect(() => {
     lookRef.current = look;
     onSelectionRef.current = onSelection;
@@ -302,6 +395,7 @@ export default function EpubReader({
     onMoveRef.current = onMove;
     canHoverRef.current = canHover;
     highlightsRef.current = highlights;
+    openThreadIdRef.current = openThreadId;
   });
 
   // Stable (refs only), so the key listeners never need replacing.
@@ -309,23 +403,72 @@ export default function EpubReader({
     void (dir === 1 ? viewRef.current?.next() : viewRef.current?.prev());
   }, []);
 
-  /** Brings the view's annotations in line with the current highlights. */
-  const syncAnnotations = useCallback((view: View) => {
-    const next = byCfi(highlightsRef.current);
-    const drawn = drawnRef.current;
-    drawnRef.current = next;
-    for (const value of drawn.keys()) {
-      if (!next.has(value)) view.deleteAnnotation({ value }).catch(() => undefined);
-    }
-    for (const [value, group] of next) {
-      const old = drawn.get(value);
-      if (!old || looks(old) !== looks(group)) view.addAnnotation({ value }).catch(() => undefined);
-    }
+  /**
+   * Draws the Thread markers of the shown section into its overlay, beside the lines its thread
+   * annotations were last drawn on, in place of the ones drawn before.
+   */
+  const drawMarkers = useCallback(() => {
+    markerFrameRef.current = 0;
+    const shown = viewRef.current?.renderer.getContents()[0];
+    const overlay = shown?.overlayer?.element;
+    if (!shown || !overlay) return;
+    overlay.querySelector(':scope > [data-thread-markers]')?.remove();
+    const { columnLeft, lane } = columnsOf(shown.doc);
+    const rects = threadRectsRef.current;
+    const threads = highlightsRef.current.flatMap((h) => {
+      const drawnAt = h.anchor.format === 'epub' ? rects.get(h.anchor.cfi) : undefined;
+      if (h.kind !== 'thread' || h.threadId === null || !drawnAt) return [];
+      // A range starting at an element's edge has an empty first box.
+      return [{ id: h.threadId, rects: drawnAt.filter((r) => r.right > r.left) }];
+    });
+    const markers = threadMarkers(threads, columnLeft, lane);
+    markersRef.current = { markers, lane };
+    const layer = document.createElementNS(SVG_NS, 'g');
+    layer.setAttribute('data-thread-markers', '');
+    layer.append(...markers.map(markerIcon));
+    overlay.append(layer);
   }, []);
+
+  /** Draws the markers again once this frame's annotations are drawn. */
+  const scheduleMarkers = useCallback(() => {
+    markerFrameRef.current ||= requestAnimationFrame(drawMarkers);
+  }, [drawMarkers]);
+
+  /** The marker under a point in the shown section, in its overlay's coordinates. */
+  const markerAt = useCallback((x: number, y: number) => {
+    const { markers, lane } = markersRef.current;
+    return markers.find((m) => {
+      const target = markerTarget(m, lane);
+      return x >= target.left && x < target.right && y >= target.top && y < target.bottom;
+    });
+  }, []);
+
+  /** Brings the view's annotations in line with the current highlights and the open thread. */
+  const syncAnnotations = useCallback(
+    (view: View) => {
+      const next = byCfi(highlightsRef.current);
+      const drawn = drawnRef.current;
+      const open = openThreadIdRef.current;
+      const drawnOpen = drawnOpenRef.current;
+      drawnRef.current = next;
+      drawnOpenRef.current = open;
+      for (const value of drawn.keys()) {
+        if (next.has(value)) continue;
+        view.deleteAnnotation({ value }).catch(() => undefined);
+        threadRectsRef.current.delete(value);
+      }
+      for (const [value, group] of next) {
+        const old = drawn.get(value);
+        if (!old || looks(old, drawnOpen) !== looks(group, open)) view.addAnnotation({ value }).catch(() => undefined);
+      }
+      scheduleMarkers();
+    },
+    [scheduleMarkers],
+  );
 
   useEffect(() => {
     if (viewRef.current) syncAnnotations(viewRef.current);
-  }, [highlights, syncAnnotations]);
+  }, [highlights, openThreadId, syncAnnotations]);
 
   useEffect(() => {
     controlsRef.current = {
@@ -382,6 +525,24 @@ export default function EpubReader({
           lastReleaseWasTap = tap;
           tapOpenedHighlight = false;
         });
+        // A tap on a Thread marker opens its threads (a mouse click too); the tap zones then leave it alone.
+        const onMarkerTap = (e: MouseEvent) => {
+          const marker = lastReleaseWasTap ? markerAt(e.clientX, e.clientY) : undefined;
+          if (!marker) return;
+          tapOpenedHighlight = true;
+          const threads = marker.threadIds.flatMap((id) => highlightsRef.current.filter((h) => h.threadId === id));
+          const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+          const target = markerTarget(marker, markersRef.current.lane);
+          const dx = frame?.left ?? 0;
+          const dy = frame?.top ?? 0;
+          onHighlightTapRef.current(threads, {
+            top: target.top + dy,
+            bottom: target.bottom + dy,
+            left: target.left + dx,
+            right: target.right + dx,
+          });
+        };
+        doc.addEventListener('click', onMarkerTap);
         const unwatchPageTaps = watchPageTaps(doc, (e) => {
           const host = hostRef.current;
           const frame = doc.defaultView?.frameElement;
@@ -401,7 +562,8 @@ export default function EpubReader({
           const shown = current.renderer.getContents().find((c) => c.doc === doc);
           const [value, range] = (e.buttons === 0 && shown?.overlayer?.hitTest({ x: e.clientX, y: e.clientY })) || [];
           const group = value ? drawnRef.current.get(value) : undefined;
-          doc.documentElement.style.cursor = group ? 'pointer' : '';
+          const overMarker = e.buttons === 0 && markerAt(e.clientX, e.clientY);
+          doc.documentElement.style.cursor = group || overMarker ? 'pointer' : '';
           if ((value ?? null) === hoveredValue) return;
           hoveredValue = value ?? null;
           const note = group?.findLast((h) => h.kind === 'note') ?? null;
@@ -419,6 +581,7 @@ export default function EpubReader({
           unwatchTaps();
           unwatchPageTaps();
           unwatchKeys();
+          doc.removeEventListener('click', onMarkerTap);
           doc.removeEventListener('mousemove', onMouseMove);
           doc.documentElement.removeEventListener('mouseleave', onMouseLeave);
         };
@@ -426,6 +589,8 @@ export default function EpubReader({
       // Each shown section gets a fresh overlay: draw its highlights again.
       view.addEventListener('create-overlay', (e) => {
         const current = e.currentTarget as View;
+        threadRectsRef.current.clear();
+        scheduleMarkers();
         for (const value of drawnRef.current.keys()) {
           current.addAnnotation({ value }).catch(() => undefined);
         }
@@ -434,12 +599,19 @@ export default function EpubReader({
         const { draw, annotation } = (e as CustomEvent<DrawAnnotationDetail>).detail;
         const group = drawnRef.current.get(annotation.value);
         if (!group) return;
-        // Fills first, so a thread underline on the same words stays on top.
+        // The open thread's wash at the bottom, then the fills, so a thread underline on the same words stays on top.
         const ordered = [...group.filter((h) => h.kind === 'note'), ...group.filter((h) => h.kind === 'thread')];
+        const threaded = ordered.at(-1)?.kind === 'thread';
+        const open = group.some((h) => h.threadId !== null && h.threadId === drawnOpenRef.current);
         // The newest note with words in it gets the mark.
         const noted = group.findLast((h) => h.kind === 'note' && h.note);
+        // Called again with new boxes each time foliate redraws (a new layout), so the markers follow.
         draw((rects) => {
+          if (threaded) threadRectsRef.current.set(annotation.value, rects);
+          else threadRectsRef.current.delete(annotation.value);
+          scheduleMarkers();
           const g = document.createElementNS(SVG_NS, 'g');
+          if (open) g.append(wash(rects));
           for (const h of ordered) {
             if (h.kind === 'note') {
               g.append(Overlayer.highlight(rects, { color: HIGHLIGHT_HEX[h.color] }));
@@ -479,10 +651,13 @@ export default function EpubReader({
       unwatch?.();
       viewRef.current = null;
       drawnRef.current = new Map();
+      threadRectsRef.current = new Map();
+      cancelAnimationFrame(markerFrameRef.current);
+      markerFrameRef.current = 0;
       view?.close();
       view?.remove();
     };
-  }, [bookId, fileUrl, initialCfi, syncAnnotations, turnPage]);
+  }, [bookId, fileUrl, initialCfi, syncAnnotations, scheduleMarkers, markerAt, turnPage]);
 
   useEffect(() => {
     if (viewRef.current) styleReader(viewRef.current, look);

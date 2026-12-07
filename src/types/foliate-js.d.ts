@@ -16,11 +16,15 @@ declare module 'foliate-js/view.js' {
   export type RelocateDetail = { cfi: string; fraction?: number; tocItem?: TocItem | null };
   /** Detail of the view's `load` event: a section's document has been rendered. */
   export type SectionLoadDetail = { doc: Document; index: number };
-  /** A shown section: its document, and the layer its annotations are drawn on. */
+  /**
+   * A shown section: its document, and the layer its annotations are drawn on. The layer's
+   * `element` is an SVG over the section, in its document's coordinates; foliate only ever
+   * removes the annotations it drew there itself.
+   */
   export type ShownContent = {
     doc: Document;
     index: number;
-    overlayer?: { hitTest(point: { x: number; y: number }): [string, Range] | [] };
+    overlayer?: { element: SVGSVGElement; hitTest(point: { x: number; y: number }): [string, Range] | [] };
   };
   export class View extends HTMLElement {
     renderer: HTMLElement & { setStyles(styles: string): void; getContents(): ShownContent[] };
