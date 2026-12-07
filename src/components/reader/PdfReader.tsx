@@ -179,7 +179,8 @@ const PdfPageSlot = memo(function PdfPageSlot({
       className={cn('relative', !crop && 'not-has-[canvas]:bg-(--pdf-paper)')}
       style={crop ? { width: width * (crop.r - crop.l), height: height * (crop.b - crop.t) } : { width, minHeight: height }}
     >
-      <div className={crop ? 'h-full overflow-clip bg-(--pdf-paper)' : undefined}>
+      {/* overflow-clip makes no formatting context: without flow-root the page's negative top margin would leak out of the clip. */}
+      <div className={crop ? 'flow-root h-full overflow-clip bg-(--pdf-paper)' : undefined}>
         {drawn && (
           // Always here, so switching the crop moves the page without drawing it again from nothing.
           <div style={place ? { width: place.width, marginLeft: place.left, marginTop: place.top } : undefined}>
