@@ -142,3 +142,13 @@ export const NoteIcon = (props: IconProps) => (
     <path d="M14 20v-5h5" />
   </Icon>
 );
+
+/** A speech bubble's outline, in the icons' 24px box; the EPUB reader draws it into its own SVG too. */
+export const THREAD_ICON_PATH = 'M4 5h16v11h-9l-5 4v-4H4z';
+
+/** A speech bubble: a Thread. */
+export const ThreadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d={THREAD_ICON_PATH} />
+  </Icon>
+);

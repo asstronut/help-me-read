@@ -4,8 +4,14 @@ export type Box = { left: number; top: number; right: number; bottom: number };
 /** The marker beside one line: the line's vertical extent, the left edge of its column, and its Threads, most recent first. */
 export type ThreadMarker = { top: number; bottom: number; columnLeft: number; threadIds: string[] };
 
-/** The narrowest margin a marker fits in: its 15px icon and a little air. */
-export const MIN_LANE = 20;
+/** The marker's icon, in px, and the air between it and the text. */
+export const MARKER_SIZE = 15;
+export const MARKER_AIR = 4;
+/** The tallest and widest a marker's tap target gets. */
+const TARGET = 44;
+
+/** The narrowest margin a marker fits in: its icon, its air, and a pixel to spare. */
+export const MIN_LANE = MARKER_SIZE + MARKER_AIR + 1;
 
 type Span = Pick<Box, 'top' | 'bottom'>;
 
@@ -34,4 +40,18 @@ export function threadMarkers(
     else markers.push({ top: first.top, bottom: first.bottom, columnLeft: left, threadIds: [id] });
   }
   return markers;
+}
+
+/**
+ * A marker's tap target: 44px tall, centred on its line, and as wide as the margin up to 44px,
+ * ending at the column's edge so it covers no text. The icon sits at its right, MARKER_AIR from the text.
+ */
+export function markerTarget(marker: ThreadMarker, lane: number): Box {
+  const middle = (marker.top + marker.bottom) / 2;
+  return {
+    left: marker.columnLeft - Math.min(lane, TARGET),
+    right: marker.columnLeft,
+    top: middle - TARGET / 2,
+    bottom: middle + TARGET / 2,
+  };
 }

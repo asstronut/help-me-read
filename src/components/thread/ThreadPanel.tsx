@@ -20,8 +20,8 @@ import { ModelSwitcher } from './ModelSwitcher';
 
 type Props = {
   onClose: () => void;
-  /** A new thread (and its highlight) has been saved. */
-  onCreated?: () => void;
+  /** A new thread (and its highlight) has been saved, with this id. */
+  onCreated?: (threadId: string) => void;
   /** The thread was deleted with its highlight. */
   onDeleted?: (highlightId: string) => void;
   /** Goes to the thread's highlight; `closable` is false while closing the panel would lose a question being typed. */
@@ -286,7 +286,7 @@ export function ThreadPanel(props: Props) {
     }
     setThreadId(created.threadId);
     setHighlightId(created.highlightId);
-    onCreated?.();
+    onCreated?.(created.threadId);
     // The new thread's place, with its segment's label, as a reopened thread has it.
     void loadThread(created.threadId).then((stored) => setPlace(stored?.place ?? null));
     await send(created.threadId, question === null ? {} : { text: question }, question);

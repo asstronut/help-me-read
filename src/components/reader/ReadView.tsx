@@ -52,8 +52,8 @@ declare global {
 type Loaded = { title: string; format: BookFormat; fileUrl: string; location: ReadingLocation | null };
 
 /**
- * The thread in the panel: an existing one, or a new one on the picked selection. Each opening gets its own key.
- * One opened from the highlights list keeps the list behind it, for Back.
+ * The thread in the panel: an existing one, or a new one on the picked selection until it is saved.
+ * Each opening gets its own key. One opened from the highlights list keeps the list behind it, for Back.
  */
 type OpenThread = { key: number } & (
   | { threadId: string; fromList: boolean }
@@ -382,10 +382,16 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     }, HINT_DELAY_MS);
   };
 
+  /** A new thread was saved: the panel now shows that thread, unless it has since been closed or replaced. */
+  const onThreadCreated = (key: number, threadId: string) => {
+    refreshHighlights();
+    setOpen((prev) => (prev?.key === key ? { key, threadId, fromList: false } : prev));
+  };
+
   const panel = open && (
     <ThreadPanel
       key={open.key}
-      onCreated={refreshHighlights}
+      onCreated={(threadId) => onThreadCreated(open.key, threadId)}
       onDeleted={(highlightId) => {
         setHighlights((prev) => prev.filter((h) => h.id !== highlightId));
         setOpen(null);
@@ -482,6 +488,7 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     fileUrl: loaded.fileUrl,
     onSelection,
     highlights,
+    openThreadId: open?.threadId ?? null,
     onHighlightTap,
     onHighlightHover,
     highlightsOpen: listOpen,
