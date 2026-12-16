@@ -151,10 +151,11 @@ const PdfPageSlot = memo(function PdfPageSlot({
       data-slot={n}
       aria-current={current ? 'page' : undefined}
       className={
+        // The paper sits on a soft shadow, so a white page reads as a sheet on Light's near-white background.
         crop
-          ? 'overflow-clip bg-(--pdf-paper)'
+          ? 'overflow-clip bg-(--pdf-paper) shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'
           : // Paper only while nothing is drawn: a page shaped unlike the first would otherwise look as big as its slot.
-            'not-has-[canvas]:bg-(--pdf-paper)'
+            'not-has-[canvas]:bg-(--pdf-paper) not-has-[canvas]:shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'
       }
       style={crop ? { width: width * (crop.r - crop.l), height: height * (crop.b - crop.t) } : { width, minHeight: height }}
     >
@@ -165,7 +166,7 @@ const PdfPageSlot = memo(function PdfPageSlot({
             pageNumber={n}
             width={place ? place.width : width}
             // react-pdf paints the page white inline, which would flash white in Dark.
-            className="bg-(--pdf-paper)!"
+            className={crop ? 'bg-(--pdf-paper)!' : 'bg-(--pdf-paper)! shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'}
             loading=""
             renderAnnotationLayer={false}
             onRenderSuccess={() => onDrawn(n)}
