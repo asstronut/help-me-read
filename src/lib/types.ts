@@ -4,6 +4,14 @@ export type Anchor =
   | { format: 'pdf'; page: number; rects: Rect[] }
   | { format: 'epub'; cfi: string };
 export type ReadingLocation = { page: number } | { cfi: string };
+/** The place the reader marked as read up to, one per book at most. It moves only when they set it. */
+export type Bookmark = {
+  location: ReadingLocation;
+  /** How far through the book it is, 0 to 1. */
+  progress: number;
+  /** The chapter it is in; null when no contents entry covers it. */
+  chapter: string | null;
+};
 export type Segment = { seq: number; label: string; paragraphs: string[] };
 export type ReaderSelection = {
   bookId: string;

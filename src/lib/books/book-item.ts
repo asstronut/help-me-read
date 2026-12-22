@@ -1,7 +1,9 @@
 import type { Database } from '@/lib/supabase/database.types';
-import type { BookFormat } from '@/lib/types';
+import type { Bookmark, BookFormat, ReadingLocation } from '@/lib/types';
 
-export type BookRow = Database['public']['Tables']['books']['Row'];
+type Tables = Database['public']['Tables'];
+export type BookRow = Tables['books']['Row'];
+type BookmarkRow = Pick<Tables['bookmarks']['Row'], 'location' | 'progress' | 'chapter_label'>;
 
 export type BookItem = {
   id: string;
@@ -14,16 +16,18 @@ export type BookItem = {
   progress: number | null;
   /** The chapter the reader was in when they last left the book; null when unknown. */
   chapter: string | null;
+  /** The reader's own mark, which wins over the auto-saved place above; null when there is none. */
+  bookmark: Bookmark | null;
 };
 
 export const BOOK_COLUMNS =
-  'id, title, author, format, storage_path, segment_count, extracted_at, last_opened_at, progress, chapter_label';
+  'id, title, author, format, storage_path, segment_count, extracted_at, last_opened_at, progress, chapter_label, bookmarks(location, progress, chapter_label)';
 
 export function toBookItem(
   row: Pick<
     BookRow,
     'id' | 'title' | 'author' | 'format' | 'extracted_at' | 'last_opened_at' | 'progress' | 'chapter_label'
-  >,
+  > & { bookmarks: BookmarkRow | null },
 ): BookItem {
   return {
     id: row.id,
@@ -34,5 +38,10 @@ export function toBookItem(
     lastOpenedAt: row.last_opened_at,
     progress: row.progress,
     chapter: row.chapter_label,
+    bookmark: row.bookmarks && {
+      location: row.bookmarks.location as ReadingLocation,
+      progress: row.bookmarks.progress,
+      chapter: row.bookmarks.chapter_label,
+    },
   };
 }

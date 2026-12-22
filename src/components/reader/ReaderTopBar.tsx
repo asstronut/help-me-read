@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { IconButton } from '@/components/ui/IconButton';
 import { cn } from '@/components/ui/cn';
 import { insetHover } from '@/components/ui/hover';
-import { BookmarkIcon, ChevronLeftIcon } from '@/components/ui/icons';
+import { ChevronLeftIcon, ListIcon } from '@/components/ui/icons';
 
 type Props = {
   /** The book's title. */
@@ -12,10 +12,10 @@ type Props = {
   chapter?: string | null;
   /** The ☰ contents button, shown here on a phone (on wider screens it sits beside the book). */
   contents?: ReactNode;
-  /** Whether the highlights and threads panel is open, and the bookmark button that opens and closes it. */
+  /** Whether the highlights and threads panel is open, and the list button that opens and closes it. */
   highlightsOpen: boolean;
   onHighlights: () => void;
-  /** The reader's controls on the right, such as Aa (before the bookmark button). */
+  /** The reader's controls on the right, Aa and the bookmark (before the list button). */
   children?: ReactNode;
   className?: string;
 };
@@ -76,7 +76,7 @@ export function ReaderTopBar({
       <div className="flex flex-1 basis-0 justify-end gap-1">
         {children}
         <IconButton aria-label="Highlights and threads" aria-pressed={highlightsOpen} onClick={onHighlights}>
-          <BookmarkIcon />
+          <ListIcon />
         </IconButton>
       </div>
     </header>

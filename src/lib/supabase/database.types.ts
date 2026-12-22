@@ -23,7 +23,27 @@ export type Database = {
           }
         },"public": {
           Tables: {
-            "books": {
+            "bookmarks": {
+                  Row: {
+                    "book_id": string,"chapter_label": string | null,"location": NonNullable<Json>,"owner_id": string,"progress": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "book_id": string,"chapter_label"?: string | null,"location": NonNullable<Json>,"owner_id"?: string,"progress": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "book_id"?: string,"chapter_label"?: string | null,"location"?: NonNullable<Json>,"owner_id"?: string,"progress"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "bookmarks_book_id_fkey"
+      columns: ["book_id"]
+isOneToOne: true
+      referencedRelation: "books"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"books": {
                   Row: {
                     "answer_language_override": string | null,"author": string | null,"chapter_label": string | null,"created_at": string,"extracted_at": string | null,"format": string,"id": string,"last_opened_at": string | null,"owner_id": string,"progress": number | null,"segment_count": number,"size_bytes": number,"storage_path": string,"title": string,"translation_language_override": string | null
                   }
