@@ -363,3 +363,27 @@ test('the ⋯ menu closes with Escape and gives focus back', async ({ page }) =>
   await expect(row.getByRole('button', { name: 'Rename Sample Book' })).toHaveCount(0);
   await expect(options).toBeFocused();
 });
+
+test('a book with a bookmark shows how far the bookmark is, not the last page read', async ({ page }) => {
+  await page.getByLabel('Choose a book').setInputFiles(SAMPLE_PDF);
+  const row = page.getByRole('listitem').filter({ hasText: 'Sample Book' });
+  await expect(row).toBeVisible();
+  const { books } = (await (await page.request.get('/api/books')).json()) as { books: { id: string }[] };
+  const id = books[0].id;
+  const put = (path: string, data: object) => page.request.put(`/api/books/${id}/${path}`, { data });
+  expect((await put('position', { page: 3, progress: 1, chapter: 'Chapter 3' })).status()).toBe(204);
+  await page.reload();
+  await expect(row).toContainText('PDF · 100%', { timeout: 30_000 });
+  await expect(row).not.toContainText('bookmark');
+
+  expect((await put('bookmark', { page: 1, progress: 0.28, chapter: 'Chapter 1' })).status()).toBe(204);
+  await page.reload();
+  await expect(row).toContainText('PDF · 28% · bookmark p. 1');
+  const continuing = page.getByRole('region', { name: 'Continue reading' });
+  await expect(continuing.getByRole('progressbar', { name: 'Reading progress' })).toHaveAttribute('aria-valuenow', '28');
+  await expect(continuing).toContainText('Chapter 1 · bookmark p. 1');
+
+  expect((await page.request.delete(`/api/books/${id}/bookmark`)).status()).toBe(204);
+  await page.reload();
+  await expect(row).toContainText('PDF · 100%');
+});

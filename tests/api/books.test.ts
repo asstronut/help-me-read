@@ -68,6 +68,7 @@ describe('books', () => {
       lastOpenedAt: null,
       progress: null,
       chapter: null,
+      bookmark: null,
     });
   });
 

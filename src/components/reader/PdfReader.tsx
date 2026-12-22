@@ -34,6 +34,7 @@ import { watchTaps } from '@/lib/selection/tap';
 import { watchSelection } from '@/lib/selection/watch';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
 import type { ReaderControls } from './reader-controls';
+import { BookmarkButton, type BookmarkActions } from './BookmarkButton';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
 import { PdfHighlightLayer, highlightsAt } from './PdfHighlightLayer';
 import { PdfPageBar } from './PdfPageBar';
@@ -61,6 +62,7 @@ type Props = {
   onHighlightTap: (highlights: HighlightView[]) => void;
   /** The note highlight under the mouse, or null when it leaves (a mouse only). */
   onHighlightHover?: (highlight: HighlightView | null) => void;
+  bookmark: BookmarkActions;
   highlightsOpen: boolean;
   onHighlights: () => void;
   /** The book's languages, last in Aa. */
@@ -188,6 +190,7 @@ export default function PdfReader({
   highlights,
   onHighlightTap,
   onHighlightHover,
+  bookmark,
   highlightsOpen,
   onHighlights,
   languageOptions,
@@ -489,6 +492,7 @@ export default function PdfReader({
     return () => observer.disconnect();
   }, [ready, numPages]);
 
+  const marked = bookmark.bookmark?.location;
   const outline = {
     items: contents,
     currentId: current?.id ?? null,
@@ -518,6 +522,11 @@ export default function PdfReader({
           />
           {languageOptions}
         </ReadingSettings>
+        <BookmarkButton
+          {...bookmark}
+          place={numPages > 0 ? { location: { page }, progress: page / numPages, chapter: chapter ?? null } : null}
+          here={marked !== undefined && 'page' in marked && marked.page === page}
+        />
       </ReaderTopBar>
       {status}
       {/* The pages start at the top of their column: line the ☰ icon (13px into its box) up with them. */}
