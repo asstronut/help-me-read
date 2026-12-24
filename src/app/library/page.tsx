@@ -14,6 +14,7 @@ import { Popover } from '@/components/ui/Popover';
 import type { BookItem } from '@/lib/books/book-item';
 import { extractAndSave } from '@/lib/books/extract-and-save';
 import { limit } from '@/lib/books/limit';
+import { bookmarkLabel, shownProgress } from '@/lib/books/shown-place';
 import { MAX_TITLE_CHARS } from '@/lib/types';
 import { BookCover, progressLabel } from './book-cover';
 import { AddBookButton, DropOverlay, EmptyShelf, useBookUpload, usePageDrop } from './upload-dropzone';
@@ -271,8 +272,10 @@ function ShelfBook({ book, failed, onRetry, ...actions }: ShelfBookProps) {
         ) : preparing ? (
           <span className="text-xs text-muted">Preparing text…</span>
         ) : (
-          <span className="text-xs text-muted tabular-nums">
-            {`${book.format.toUpperCase()} · ${progressLabel(book.progress)}`}
+          <span className="line-clamp-2 text-xs break-words text-muted tabular-nums">
+            {[book.format.toUpperCase(), progressLabel(shownProgress(book)), book.bookmark && bookmarkLabel(book.bookmark)]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
         )}
       </div>
@@ -280,9 +283,20 @@ function ShelfBook({ book, failed, onRetry, ...actions }: ShelfBookProps) {
   );
 }
 
+/** Where Continue opens the book: at the bookmark, or in the chapter the reader was last in. */
+function whereLine({ bookmark, chapter }: BookItem): string | null {
+  if (!bookmark) return chapter;
+  const label = bookmarkLabel(bookmark);
+  // An EPUB's label already names the chapter; a PDF's has only the page.
+  if ('page' in bookmark.location && bookmark.chapter) return `${bookmark.chapter} · ${label}`;
+  return label.replace('b', 'B');
+}
+
 /** The book read last: its cover, where the reader is in it, a way back in, and ⋯. */
 function ContinueReading({ book, ...actions }: BookActionProps & { book: BookItem }) {
-  const percent = book.progress === null ? null : Math.round(Math.min(Math.max(book.progress, 0), 1) * 100);
+  const progress = shownProgress(book);
+  const percent = progress === null ? null : Math.round(Math.min(Math.max(progress, 0), 1) * 100);
+  const where = whereLine(book);
   return (
     <section aria-labelledby="continue" className="group/book flex flex-wrap items-center gap-5 sm:gap-8">
       <div className="relative w-32 shrink-0 sm:w-[200px] lg:w-[220px]">
@@ -296,7 +310,7 @@ function ContinueReading({ book, ...actions }: BookActionProps & { book: BookIte
         </h2>
         <p className="font-serif text-[28px] leading-tight break-words sm:text-4xl">{book.title}</p>
         {/* The cover shows the author, so this line is only where the reader is. */}
-        {book.chapter && <p className="text-[15px] break-words text-muted">{book.chapter}</p>}
+        {where && <p className="text-[15px] break-words text-muted">{where}</p>}
         {percent !== null && (
           <div className="flex max-w-[360px] items-center gap-3">
             <div

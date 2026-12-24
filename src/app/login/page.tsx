@@ -10,9 +10,6 @@ const FIELD =
 
 const LABEL = 'flex flex-col gap-1.5 text-[13px] font-medium';
 
-type Pending = 'password' | 'link' | null;
-type Outcome = { kind: 'error' | 'sent'; text: string } | null;
-
 function Wordmark({ className }: { className?: string }) {
   return <span className={`font-serif text-xl italic ${className ?? ''}`}>help me read</span>;
 }
@@ -72,37 +69,27 @@ function ReadingSample() {
 function SignInForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [outcome, setOutcome] = useState<Outcome>(null);
-  const [pending, setPending] = useState<Pending>(null);
-  const busy = pending !== null;
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
-  async function send(body: Record<string, unknown>) {
-    setPending(body.magicLink ? 'link' : 'password');
-    setOutcome(null);
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setPending(true);
+    setError(null);
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ email, password }),
     });
-    const json: { message?: string } = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setPending(null);
-      setOutcome({ kind: 'error', text: json.message ?? 'Sign-in failed' });
-      return;
-    }
-    if (body.magicLink) {
-      setPending(null);
-      setOutcome({ kind: 'sent', text: json.message ?? 'Check your email' });
+      const json: { message?: string } = await res.json().catch(() => ({}));
+      setPending(false);
+      setError(json.message ?? 'Sign-in failed');
       return;
     }
     // A full navigation, so the root layout re-renders with the signed-in user's theme.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a soft push would keep the layout rendered without a session
     window.location.href = '/library';
-  }
-
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    void send({ email, password });
   }
 
   return (
@@ -122,41 +109,20 @@ function SignInForm() {
         Password
         <input
           type="password"
+          required
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           className={FIELD}
         />
       </label>
-      {outcome?.kind === 'error' && <InlineAlert>{outcome.text}</InlineAlert>}
-      <Button type="submit" variant="primary" disabled={busy} className="mt-2">
-        {pending === 'password' ? 'Signing in…' : 'Sign in'}
+      {error && <InlineAlert>{error}</InlineAlert>}
+      <Button type="submit" variant="primary" disabled={pending} className="mt-2">
+        {pending ? 'Signing in…' : 'Sign in'}
       </Button>
-      <div aria-hidden="true" className="flex items-center gap-3 text-xs text-muted">
-        <span className="h-px flex-1 bg-rule" />
-        or
-        <span className="h-px flex-1 bg-rule" />
-      </div>
-      <Button disabled={busy || email === ''} onClick={() => void send({ email, magicLink: true })}>
-        {pending === 'link' ? 'Sending…' : 'Email me a link'}
-      </Button>
-      {outcome?.kind === 'sent' ? (
-        <p role="status" className="rounded-xl bg-accent-tint px-4 py-3 text-sm text-ink">
-          {outcome.text}
-        </p>
-      ) : (
-        <p className="text-center text-[13px] text-muted">No password needed. The link signs you in once.</p>
-      )}
     </form>
   );
 }
-
-const Heading = () => (
-  <header className="flex flex-col gap-2">
-    <h1 className="font-serif text-[32px] leading-tight tracking-[-0.01em]">Sign in</h1>
-    <p className="text-sm text-muted">Your library is where you left it.</p>
-  </header>
-);
 
 export default function LoginPage() {
   return (
@@ -165,7 +131,7 @@ export default function LoginPage() {
       <main className="flex flex-col px-5 py-8 sm:px-8 lg:py-12">
         <Wordmark className="lg:hidden" />
         <div className="mx-auto flex w-full max-w-[22rem] flex-1 flex-col justify-center gap-8 py-10">
-          <Heading />
+          <h1 className="font-serif text-[32px] leading-tight tracking-[-0.01em]">Sign in</h1>
           <SignInForm />
         </div>
       </main>

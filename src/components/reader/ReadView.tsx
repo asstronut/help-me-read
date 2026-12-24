@@ -9,6 +9,7 @@ import { Toast } from '@/components/ui/Toast';
 import { cn } from '@/components/ui/cn';
 import { CheckIcon, NoteIcon } from '@/components/ui/icons';
 import type { BookLanguages } from '@/lib/languages';
+import { bookmarkAnchor } from '@/lib/reader/bookmark';
 import { currentPdfItem, type ContentsItem } from '@/lib/reader/contents';
 import type { ScreenBox } from '@/lib/reader/place-card';
 import { PREFS, readPref, writePref } from '@/lib/reader/reading-prefs';
@@ -16,6 +17,7 @@ import { e2eHooksEnabled } from '@/lib/test-mode';
 import type {
   Action,
   Anchor,
+  Bookmark,
   BookFormat,
   HighlightColor,
   HighlightView,
@@ -29,6 +31,8 @@ import type { ReaderControls } from './reader-controls';
 import { LanguageOptions } from './ReadingSettings';
 import { BESIDE, TOUCH, useMediaQuery } from './useMediaQuery';
 import { SelectionMenu, type SelectionBox } from './SelectionMenu';
+import { NOTICE_MS, UNDO_MS } from './toast-times';
+import { useBookmark } from './useBookmark';
 import { useBookLanguages } from './useBookLanguages';
 
 // pdf.js needs the browser, so the reader is never rendered on the server.
@@ -40,16 +44,20 @@ type Current = { selection: ReaderSelection; box: SelectionBox };
 /** The highlight in the note editor, and where it was on screen when it opened. */
 type Editing = { highlight: HighlightView; box: ScreenBox | null; focusText: boolean };
 
-/** How long Undo is offered after a delete; the highlight is only deleted on the server after it. */
-const UNDO_MS = 5000;
-
 declare global {
   interface Window {
     __hmrSelection?: ReaderSelection | null;
   }
 }
 
-type Loaded = { title: string; format: BookFormat; fileUrl: string; location: ReadingLocation | null };
+type Loaded = {
+  title: string;
+  format: BookFormat;
+  fileUrl: string;
+  /** The auto-saved place. */
+  location: ReadingLocation | null;
+  bookmark: Bookmark | null;
+};
 
 /**
  * The thread in the panel: an existing one, or a new one on the picked selection until it is saved.
@@ -66,13 +74,14 @@ async function load(bookId: string): Promise<Loaded> {
     fetch(`/api/books/${bookId}/position`),
   ]);
   if (!book.ok || !position.ok) throw new Error('load failed');
-  const { title, format, fileUrl } = (await book.json()) as {
+  const { title, format, fileUrl, bookmark } = (await book.json()) as {
     title: string;
     format: BookFormat;
     fileUrl: string;
+    bookmark: Bookmark | null;
   };
   const { location } = (await position.json()) as { location: ReadingLocation | null };
-  return { title, format, fileUrl, location };
+  return { title, format, fileUrl, location, bookmark };
 }
 
 /** The book's highlights, or null when they cannot be loaded. Never rejects. */
@@ -143,14 +152,13 @@ function drawnBox(highlightId: string): ScreenBox | null {
   return box;
 }
 
-const NOTICE_MS = 2500;
 /** How long the mouse rests on a highlight before its hint shows. */
 const HINT_DELAY_MS = 400;
 
 type Props = {
   bookId: string;
   threadId: string | null;
-  /** Opens the book here instead of at the saved position. */
+  /** Opens the book here instead of at the bookmark or the saved position. */
   at: Anchor | null;
   /** The book's languages; null when they could not be read. */
   languages: BookLanguages | null;
@@ -174,6 +182,8 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
   const [pdfContents, setPdfContents] = useState<ContentsItem[]>([]);
   const controls = useRef<ReaderControls | null>(null);
   const { languages, choose: chooseLanguage, error: languageError } = useBookLanguages(bookId, initialLanguages);
+  const { bookmark, load: loadBookmark, ...marking } = useBookmark(bookId);
+  const linked = at !== null;
   const panelsBeside = useMediaQuery(BESIDE);
   const touch = useMediaQuery(TOUCH);
   // "Add a note" on hover teaches the feature; once the reader has saved a note it stops.
@@ -191,9 +201,18 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
   }, [bookId]);
 
   useEffect(() => {
-    load(bookId).then(setLoaded, () => setFailed(true));
+    load(bookId).then(
+      (book) => {
+        setLoaded(book);
+        loadBookmark(book.bookmark);
+        // Back from the Library, where the reader was kept, hidden, on the page it was left on: a
+        // PDF goes to its bookmark here. An EPUB is opened anew, from the place given to it below.
+        if (book.bookmark && book.format === 'pdf' && !linked) controls.current?.goTo(bookmarkAnchor(book.bookmark));
+      },
+      () => setFailed(true),
+    );
     refreshHighlights();
-  }, [bookId, refreshHighlights]);
+  }, [bookId, refreshHighlights, loadBookmark, linked]);
 
   useEffect(() => {
     if (!notice) return;
@@ -439,7 +458,7 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
           Add a note
         </Hint>
       )}
-      {(problem || notice || undo) && (
+      {(problem || notice || undo || marking.problem || marking.notice) && (
         // Centred over the book (beside the thread panel on desktop), just above the progress
         // footer; on a PDF, above the floating page bar too.
         <div
@@ -453,6 +472,23 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
             <div className="pointer-events-auto max-w-md rounded-xl bg-surface font-sans shadow-[0_4px_16px_var(--shadow)]">
               <InlineAlert>{problem}</InlineAlert>
             </div>
+          )}
+          {marking.problem && (
+            <div className="pointer-events-auto max-w-md rounded-xl bg-surface font-sans shadow-[0_4px_16px_var(--shadow)]">
+              <InlineAlert
+                action={marking.problem.retry && { label: 'Try again', onClick: marking.problem.retry }}
+              >
+                {marking.problem.text}
+              </InlineAlert>
+            </div>
+          )}
+          {marking.notice && (
+            <Toast
+              action={marking.notice.undo && { label: 'Undo', onClick: marking.undo }}
+              className="pointer-events-auto font-sans"
+            >
+              {marking.notice.text}
+            </Toast>
           )}
           {notice && (
             <Toast icon={<CheckIcon size={14} />} className="pointer-events-auto font-sans">
@@ -491,6 +527,16 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     openThreadId: open?.threadId ?? null,
     onHighlightTap,
     onHighlightHover,
+    bookmark: {
+      bookmark,
+      onSet: marking.set,
+      onRemove: marking.remove,
+      onGo: () => {
+        if (!bookmark) return;
+        controls.current?.goTo(bookmarkAnchor(bookmark));
+        marking.say('On your bookmark');
+      },
+    },
     highlightsOpen: listOpen,
     onHighlights: toggleList,
     languageOptions: languages && (
@@ -498,8 +544,10 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
     ),
     controlsRef: controls,
   };
+  // The bookmark the book was loaded with, not the current one: setting it must not reopen the book.
+  const opensAt = loaded.bookmark?.location ?? loaded.location;
   if (loaded.format === 'epub') {
-    const savedCfi = loaded.location && 'cfi' in loaded.location ? loaded.location.cfi : null;
+    const savedCfi = opensAt && 'cfi' in opensAt ? opensAt.cfi : null;
     const initialCfi = at?.format === 'epub' ? at.cfi : savedCfi;
     return (
       <>
@@ -510,7 +558,7 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
       </>
     );
   }
-  const savedPage = loaded.location && 'page' in loaded.location ? loaded.location.page : 1;
+  const savedPage = opensAt && 'page' in opensAt ? opensAt.page : 1;
   const initialPage = at?.format === 'pdf' ? at.page : savedPage;
   return (
     <>

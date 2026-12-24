@@ -10,8 +10,8 @@ export const MARKER_AIR = 4;
 /** The tallest and widest a marker's tap target gets. */
 const TARGET = 44;
 
-/** The narrowest margin a marker fits in: its icon, its air, and a pixel to spare. */
-export const MIN_LANE = MARKER_SIZE + MARKER_AIR + 1;
+/** The narrowest margin a marker fits in: its icon and its air. */
+export const MIN_LANE = MARKER_SIZE + MARKER_AIR;
 
 type Span = Pick<Box, 'top' | 'bottom'>;
 

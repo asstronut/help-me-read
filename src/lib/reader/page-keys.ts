@@ -1,9 +1,9 @@
 /** Which way a key turns the page: -1 back, 1 forward. */
 export type PageTurn = -1 | 1;
 
-// Widgets that use the arrow keys themselves (a SegmentedControl is a radiogroup).
+// Widgets that use the ← and → keys themselves (a SegmentedControl is a radiogroup). A vertical menu uses only ↑ and ↓.
 const ARROW_WIDGETS =
-  '[role="radiogroup"], [role="tablist"], [role="menu"], [role="menubar"], [role="listbox"], [role="slider"], [role="grid"], [role="tree"]';
+  '[role="radiogroup"], [role="tablist"], [role="menu"]:not([aria-orientation="vertical"]), [role="menubar"], [role="listbox"], [role="slider"], [role="grid"], [role="tree"]';
 // Controls that Space presses or toggles.
 const SPACE_CONTROLS = 'button, summary, [role="button"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"]';
 

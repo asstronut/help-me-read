@@ -31,12 +31,30 @@ export function progressLabel(progress: number | null): string {
   return progress === null ? 'New' : `${Math.round(Math.min(Math.max(progress, 0), 1) * 100)}%`;
 }
 
+/**
+ * A ribbon hanging from the top of the cover: the book has a bookmark. The caption under the book
+ * says so in words. Its edge is in the page's colour, so it shows on the accent-coloured cover too.
+ * It is longer where ⋯ always shows, over its top, so its end stays in sight.
+ */
+function Ribbon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 18 34"
+      preserveAspectRatio="none"
+      className="absolute top-0 right-3.5 h-13 w-4.5 fill-accent stroke-bg stroke-[1.5] [@media(hover:hover)_and_(pointer:fine)]:h-8.5"
+    >
+      <path d="M1 -2V32.5L9 25.5L17 32.5V-2" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
 /** A plain cover drawn from the book's title and author, 2:3 like a book. */
 export function BookCover({
   book,
   className,
 }: {
-  book: Pick<BookItem, 'id' | 'title' | 'author'>;
+  book: Pick<BookItem, 'id' | 'title' | 'author' | 'bookmark'>;
   className?: string;
 }) {
   return (
@@ -51,6 +69,7 @@ export function BookCover({
         className,
       )}
     >
+      {book.bookmark && <Ribbon />}
       {/* The right padding keeps the title clear of the ⋯ button in the cover's corner. */}
       <span className="line-clamp-6 pr-6 font-serif text-base leading-tight hyphens-auto">{book.title}</span>
       {book.author && <span className="line-clamp-2 text-xs opacity-80">{book.author}</span>}

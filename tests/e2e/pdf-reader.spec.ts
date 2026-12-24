@@ -39,7 +39,8 @@ test('the library title opens the reader on the first page', async ({ page }) =>
   await addSamplePdf(page);
   await page.goto('/library');
   await page.getByRole('link', { name: 'Sample Book' }).click();
-  await expect(page).toHaveURL(/\/read\/[0-9a-f-]+$/);
+  // The first visit to a reader waits for `next dev` to compile the /read route.
+  await expect(page).toHaveURL(/\/read\/[0-9a-f-]+$/, { timeout: 30_000 });
   await expect(currentPage(page)).toHaveAttribute('data-page-number', '1');
   await expect(pageInput(page)).toHaveValue('1');
   await expect(currentPage(page).locator('.react-pdf__Page__textContent')).toContainText('bank');

@@ -35,6 +35,7 @@ import { watchSelection } from '@/lib/selection/watch';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
 import { cn } from '@/components/ui/cn';
 import type { ReaderControls } from './reader-controls';
+import { BookmarkButton, type BookmarkActions } from './BookmarkButton';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
 import { PdfHighlightLayer, PdfThreadMarkers, highlightsAt, type PageText } from './PdfHighlightLayer';
 import { PdfPageBar } from './PdfPageBar';
@@ -64,6 +65,7 @@ type Props = {
   onHighlightTap: (highlights: HighlightView[]) => void;
   /** The note highlight under the mouse, or null when it leaves (a mouse only). */
   onHighlightHover?: (highlight: HighlightView | null) => void;
+  bookmark: BookmarkActions;
   highlightsOpen: boolean;
   onHighlights: () => void;
   /** The book's languages, last in Aa. */
@@ -175,12 +177,16 @@ const PdfPageSlot = memo(function PdfPageSlot({
     <div
       data-slot={n}
       aria-current={current ? 'page' : undefined}
-      // Paper only while nothing is drawn: a page shaped unlike the first would otherwise look as big as its slot.
-      className={cn('relative', !crop && 'not-has-[canvas]:bg-(--pdf-paper)')}
+      className={cn(
+        'relative',
+        // The paper sits on a soft shadow, so a white page reads as a sheet on Light's near-white background.
+        // Paper only while nothing is drawn: a page shaped unlike the first would otherwise look as big as its slot.
+        !crop && 'not-has-[canvas]:bg-(--pdf-paper) not-has-[canvas]:shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]',
+      )}
       style={crop ? { width: width * (crop.r - crop.l), height: height * (crop.b - crop.t) } : { width, minHeight: height }}
     >
       {/* overflow-clip makes no formatting context: without flow-root the page's negative top margin would leak out of the clip. */}
-      <div className={crop ? 'flow-root h-full overflow-clip bg-(--pdf-paper)' : undefined}>
+      <div className={crop ? 'flow-root h-full overflow-clip bg-(--pdf-paper) shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]' : undefined}>
         {drawn && (
           // Always here, so switching the crop moves the page without drawing it again from nothing.
           <div style={place ? { width: place.width, marginLeft: place.left, marginTop: place.top } : undefined}>
@@ -188,7 +194,7 @@ const PdfPageSlot = memo(function PdfPageSlot({
               pageNumber={n}
               width={place ? place.width : width}
               // react-pdf paints the page white inline, which would flash white in Dark.
-              className="bg-(--pdf-paper)!"
+              className={crop ? 'bg-(--pdf-paper)!' : 'bg-(--pdf-paper)! shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'}
               loading=""
               renderAnnotationLayer={false}
               onRenderSuccess={() => onDrawn(n)}
@@ -221,6 +227,7 @@ export default function PdfReader({
   openThreadId,
   onHighlightTap,
   onHighlightHover,
+  bookmark,
   highlightsOpen,
   onHighlights,
   languageOptions,
@@ -538,6 +545,7 @@ export default function PdfReader({
     return () => observer.disconnect();
   }, [ready, numPages]);
 
+  const marked = bookmark.bookmark?.location;
   const outline = {
     items: contents,
     currentId: current?.id ?? null,
@@ -567,6 +575,11 @@ export default function PdfReader({
           />
           {languageOptions}
         </ReadingSettings>
+        <BookmarkButton
+          {...bookmark}
+          place={numPages > 0 ? { location: { page }, progress: page / numPages, chapter: chapter ?? null } : null}
+          here={marked !== undefined && 'page' in marked && marked.page === page}
+        />
       </ReaderTopBar>
       {status}
       {/* The pages start at the top of their column: line the ☰ icon (13px into its box) up with them. */}

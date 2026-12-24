@@ -17,7 +17,7 @@ npx supabase link --project-ref <project-ref>
 npx supabase db push --remote
 ```
 
-`db push` applies every file in `supabase/migrations/` that the database does not have yet, in order. The first, `0001_init.sql`, creates the tables, row-level security, and the private `books` Storage bucket with its policy (each user can only touch files under their own user id). The later ones add columns the app reads.
+`db push` applies every file in `supabase/migrations/` that the database does not have yet, in order. The first, `0001_init.sql`, creates the tables, row-level security, and the private `books` Storage bucket with its policy (each user can only touch files under their own user id). The later ones add tables and columns the app reads.
 
 Vercel deploys each push to `master`, but it does not touch the database. When a change adds a migration, run `npx supabase db push --remote` again before or as it deploys, or the app will query columns that are not there.
 
@@ -26,7 +26,7 @@ Storage limits on the free plan: 50 MB per file and 1 GB in total. The app refus
 ## 3. Turn off sign-ups and create the user
 
 1. **Authentication > Sign In / Providers** (older dashboards: **Authentication > Providers**): turn **Allow new users to sign up** off. Keep the **Email** provider enabled. Turning the Email provider itself off would disable email logins, not just sign-ups. This matches the local `supabase/config.toml`, where `[auth] enable_signup = false` and `[auth.email] enabled = true`.
-2. **Authentication > Users > Add user > Create new user**: enter the email you will put in `ALLOWED_EMAIL` and a password, and tick **Auto Confirm User**. The login page accepts this email and password, or a magic link emailed to it.
+2. **Authentication > Users > Add user > Create new user**: enter the email you will put in `ALLOWED_EMAIL` and a password, and tick **Auto Confirm User**. The login page accepts this email and password.
 
 ## 4. Create the Vercel project
 
@@ -55,9 +55,8 @@ Storage limits on the free plan: 50 MB per file and 1 GB in total. The app refus
 **Authentication > URL Configuration**:
 
 - **Site URL**: `https://<your-domain>`
-- **Redirect URLs**: add `https://<your-domain>/auth/callback` (the magic-link route, `src/app/auth/callback/route.ts`). Remove any `localhost` entries you do not want in production.
 
-If you later add a custom domain, update both settings and keep the old redirect URL until the switch is done.
+If you later add a custom domain, update the Site URL.
 
 ## 6. Check the deployment
 

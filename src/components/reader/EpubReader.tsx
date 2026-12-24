@@ -18,6 +18,7 @@ import {
   type LineWidth,
   type Typeface,
 } from '@/lib/reader/reading-prefs';
+import { isOnPage, pageEnds, textOnPage, type PageEnds } from '@/lib/reader/text-on-page';
 import { captureEpubSelection } from '@/lib/selection/capture-epub';
 import { watchPageTaps, watchTaps } from '@/lib/selection/tap';
 import { watchSelection } from '@/lib/selection/watch';
@@ -25,6 +26,7 @@ import { useShownTheme } from '@/lib/settings/theme-client';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
 import { THREAD_ICON_PATH } from '@/components/ui/icons';
 import type { ReaderControls } from './reader-controls';
+import { BookmarkButton, type BookmarkActions } from './BookmarkButton';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
 import { HIGHLIGHT_HEX, NOTE_MARK_INK, THREAD_MARKER, THREAD_UNDERLINE, THREAD_WASH } from './highlight-colors';
 import { PageTurnEdge } from './PageTurnEdge';
@@ -58,6 +60,7 @@ type Props = {
   onHighlightHover?: (highlight: HighlightView | null, box?: SelectionBox) => void;
   /** The page moved: a turn, a jump, a new layout. */
   onMove?: () => void;
+  bookmark: BookmarkActions;
   highlightsOpen: boolean;
   onHighlights: () => void;
   /** The book's languages, last in Aa. */
@@ -339,6 +342,7 @@ export default function EpubReader({
   onHighlightTap,
   onHighlightHover,
   onMove,
+  bookmark,
   highlightsOpen,
   onHighlights,
   languageOptions,
@@ -360,6 +364,8 @@ export default function EpubReader({
   const [fraction, setFraction] = useState<number | null>(null);
   // The CFI of the page the reader is on.
   const [cfi, setCfi] = useState<string | null>(null);
+  // The first word and the end of that page, for the bookmark.
+  const [ends, setEnds] = useState<PageEnds | null>(null);
   const [contents, setContents] = useState<EpubContents | null>(null);
   // foliate's id of the contents entry the page is in.
   const [tocId, setTocId] = useState<number | null>(null);
@@ -505,8 +511,12 @@ export default function EpubReader({
       // foliate also reports the same place again (after a tap, say): only a new place is a move.
       let shownCfi: string | null = null;
       view.addEventListener('relocate', (e) => {
-        const { cfi, fraction, tocItem } = (e as CustomEvent<RelocateDetail>).detail;
+        const { cfi, range, fraction, tocItem } = (e as CustomEvent<RelocateDetail>).detail;
+        const current = e.currentTarget as View;
         setCfi(cfi);
+        const text = textOnPage(range);
+        const section = current.renderer.getContents().find((c) => c.doc === range.startContainer.ownerDocument);
+        setEnds(pageEnds(text && section ? current.getCFI(section.index, text) : cfi));
         if (typeof fraction === 'number') setFraction(fraction);
         setTocId(tocItem?.id ?? null);
         if (shownCfi !== null && cfi !== shownCfi) onMoveRef.current?.();
@@ -672,6 +682,7 @@ export default function EpubReader({
     if (cfi !== null) save({ cfi }, fraction, chapter);
   }, [cfi, fraction, chapter, save]);
 
+  const marked = bookmark.bookmark?.location;
   const outline = {
     items: contents?.items ?? null,
     currentId,
@@ -704,6 +715,15 @@ export default function EpubReader({
           />
           {languageOptions}
         </ReadingSettings>
+        <BookmarkButton
+          {...bookmark}
+          place={
+            ends && fraction !== null
+              ? { location: { cfi: ends.first }, progress: Math.min(Math.max(fraction, 0), 1), chapter: chapter ?? null }
+              : null
+          }
+          here={ends !== null && marked !== undefined && 'cfi' in marked && isOnPage(marked.cfi, ends)}
+        />
       </ReaderTopBar>
       {status}
       {error && (
