@@ -32,13 +32,19 @@
   --ink: #1f1d1a;
   --muted: #6b665e;
   --rule: #e2ded5;
-  --accent: #3d5a80;
-  --accent-tint: rgb(61 90 128 / 0.16);
   --selection: rgb(59 130 246 / 0.26);
   --danger: #a3402c;
   --danger-tint: rgb(163 64 44 / 0.08);
   --shadow: rgb(31 29 26 / 0.12);
   --highlight-alpha: 0.38;
+}
+
+/* Also for the Threads on a PDF page that keeps its white paper in Dark, where Dark's accent is too pale to see. */
+:root,
+.light,
+.dark [data-pdf-colours='keep'] [data-slot] {
+  --accent: #3d5a80;
+  --accent-tint: rgb(61 90 128 / 0.16);
 }
 
 .sepia {

@@ -1,6 +1,6 @@
 // Generates the test books in tests/fixtures. Run: npx tsx tests/fixtures/make-fixtures.ts
 // sample.*: the books most tests use. contents.*: books with a two-level table of contents.
-// margins.pdf: a book with wide white margins, for "Crop white margins".
+// margins.pdf: a book with wide white margins, for "Crop white margins". columns.pdf: a page in two columns.
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -285,10 +285,26 @@ async function makeMarginsPdf(): Promise<Uint8Array> {
   return doc.save();
 }
 
+/** One page in two columns under a title across both, as a paper has. The columns' lines are not level. */
+async function makeColumnsPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  doc.setTitle('Columns Book');
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([612, 792]);
+  page.drawText('A page in two columns under one title that runs across both of them', { x: 72, y: 720, size: 14, font });
+  for (let i = 0; i < 12; i++) {
+    const y = 670 - i * 20;
+    page.drawText(`Left line ${i + 1} has the quiet river in it.`, { x: 72, y, size: 11, font });
+    page.drawText(`Right line ${i + 1} has the old bridge in it.`, { x: 324, y: y - 7, size: 11, font });
+  }
+  return doc.save();
+}
+
 writeFileSync(join(dir, 'sample.pdf'), await makePdf());
 writeFileSync(join(dir, 'sample.epub'), await sampleEpub());
 writeFileSync(join(dir, 'contents.pdf'), await makeContentsPdf());
 writeFileSync(join(dir, 'contents.epub'), await contentsEpub());
 writeFileSync(join(dir, 'styled.epub'), await styledEpub());
 writeFileSync(join(dir, 'margins.pdf'), await makeMarginsPdf());
-console.log('Wrote sample.pdf, sample.epub, contents.pdf, contents.epub, styled.epub and margins.pdf');
+writeFileSync(join(dir, 'columns.pdf'), await makeColumnsPdf());
+console.log('Wrote sample.pdf, sample.epub, contents.pdf, contents.epub, styled.epub, margins.pdf and columns.pdf');

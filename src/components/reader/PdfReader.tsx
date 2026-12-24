@@ -16,6 +16,7 @@ import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/Page/TextLayer.css';
 import { currentPdfItem, pdfContents, type ContentsItem } from '@/lib/reader/contents';
 import { listenForPageKeys, type PageTurn } from '@/lib/reader/page-keys';
+import { pageLayout, type PageBox } from '@/lib/reader/pdf-columns';
 import {
   NO_CROP,
   detectCrop,
@@ -33,10 +34,11 @@ import { capturePdfSelection } from '@/lib/selection/capture-pdf';
 import { watchTaps } from '@/lib/selection/tap';
 import { watchSelection } from '@/lib/selection/watch';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
+import { cn } from '@/components/ui/cn';
 import type { ReaderControls } from './reader-controls';
 import { BookmarkButton, type BookmarkActions } from './BookmarkButton';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
-import { PdfHighlightLayer, highlightsAt } from './PdfHighlightLayer';
+import { PdfHighlightLayer, PdfThreadMarkers, highlightsAt, type PageText } from './PdfHighlightLayer';
 import { PdfPageBar } from './PdfPageBar';
 import { ProgressFooter } from './ProgressFooter';
 import { ReaderTopBar } from './ReaderTopBar';
@@ -58,6 +60,8 @@ type Props = {
   initialPage: number;
   onSelection: (selection: ReaderSelection | null, box?: SelectionBox) => void;
   highlights: HighlightView[];
+  /** The thread open in the panel: its words get a wash. */
+  openThreadId: string | null;
   /** The highlights under a tap, most recent first. */
   onHighlightTap: (highlights: HighlightView[]) => void;
   /** The note highlight under the mouse, or null when it leaves (a mouse only). */
@@ -96,6 +100,26 @@ function mostVisiblePage(container: HTMLElement): number | null {
   return best;
 }
 
+/** A drawn page's lines, columns and shape, from its text layer; null for a page without text. */
+function pageTextOf(pageEl: HTMLElement): PageText | null {
+  const page = pageEl.getBoundingClientRect();
+  if (page.width === 0) return null;
+  const pieces: PageBox[] = [];
+  // A tagged PDF's text layer also has spans around its pieces of text.
+  for (const span of pageEl.querySelectorAll('.react-pdf__Page__textContent span:not(:has(span))')) {
+    const r = span.getBoundingClientRect();
+    if (r.width === 0 || !span.textContent?.trim()) continue;
+    pieces.push({
+      left: (r.left - page.left) / page.width,
+      right: (r.right - page.left) / page.width,
+      top: (r.top - page.top) / page.width,
+      bottom: (r.bottom - page.top) / page.width,
+    });
+  }
+  const layout = pageLayout(pieces);
+  return layout && { ...layout, aspect: page.height / page.width };
+}
+
 const NO_HIGHLIGHTS: HighlightView[] = [];
 
 /** The PDF highlights of each page, so a page's list stays the same object while its highlights do. */
@@ -124,7 +148,13 @@ type SlotProps = {
   highlights: HighlightView[];
   /** The note highlight under the mouse, on this page. */
   hoveredId: string | null;
+  openThreadId: string | null;
+  /** Where the page's text is; null until its text layer is read. */
+  text: PageText | null;
+  /** The room between the reading column's left edge and the slot. */
+  besidePage: number;
   onDrawn: (n: number) => void;
+  onTextLayer: (n: number) => void;
 };
 
 /**
@@ -134,6 +164,7 @@ type SlotProps = {
  * With a crop the slot is a window onto the page: it has the box's size and clips, and the page is
  * drawn whole and moved so the window shows the box. The page element keeps the whole page's size,
  * so highlights and selections (fractions of the page) mean the same with and without a crop.
+ * Thread markers sit outside the clip, as they can stand beside the page.
  */
 const PdfPageSlot = memo(function PdfPageSlot({
   n,
@@ -145,37 +176,52 @@ const PdfPageSlot = memo(function PdfPageSlot({
   ownAspect,
   highlights,
   hoveredId,
+  openThreadId,
+  text,
+  besidePage,
   onDrawn,
+  onTextLayer,
 }: SlotProps) {
   const place = crop && placeInSlot(width, height, crop, ownAspect);
   return (
     <div
       data-slot={n}
       aria-current={current ? 'page' : undefined}
-      className={
+      className={cn(
+        'relative',
         // The paper sits on a soft shadow, so a white page reads as a sheet on Light's near-white background.
-        crop
-          ? 'overflow-clip bg-(--pdf-paper) shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'
-          : // Paper only while nothing is drawn: a page shaped unlike the first would otherwise look as big as its slot.
-            'not-has-[canvas]:bg-(--pdf-paper) not-has-[canvas]:shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'
-      }
+        // Paper only while nothing is drawn: a page shaped unlike the first would otherwise look as big as its slot.
+        !crop && 'not-has-[canvas]:bg-(--pdf-paper) not-has-[canvas]:shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]',
+      )}
       style={crop ? { width: width * (crop.r - crop.l), height: height * (crop.b - crop.t) } : { width, minHeight: height }}
     >
-      {drawn && (
-        // Always here, so switching the crop moves the page without drawing it again from nothing.
-        <div style={place ? { width: place.width, marginLeft: place.left, marginTop: place.top } : undefined}>
-          <Page
-            pageNumber={n}
-            width={place ? place.width : width}
-            // react-pdf paints the page white inline, which would flash white in Dark.
-            className={crop ? 'bg-(--pdf-paper)!' : 'bg-(--pdf-paper)! shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'}
-            loading=""
-            renderAnnotationLayer={false}
-            onRenderSuccess={() => onDrawn(n)}
-          >
-            <PdfHighlightLayer highlights={highlights} hoveredId={hoveredId} />
-          </Page>
-        </div>
+      {/* overflow-clip makes no formatting context: without flow-root the page's negative top margin would leak out of the clip. */}
+      <div className={crop ? 'flow-root h-full overflow-clip bg-(--pdf-paper) shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]' : undefined}>
+        {drawn && (
+          // Always here, so switching the crop moves the page without drawing it again from nothing.
+          <div style={place ? { width: place.width, marginLeft: place.left, marginTop: place.top } : undefined}>
+            <Page
+              pageNumber={n}
+              width={place ? place.width : width}
+              // react-pdf paints the page white inline, which would flash white in Dark.
+              className={crop ? 'bg-(--pdf-paper)!' : 'bg-(--pdf-paper)! shadow-[0_1px_2px_var(--shadow),0_2px_8px_var(--shadow)]'}
+              loading=""
+              renderAnnotationLayer={false}
+              onRenderSuccess={() => onDrawn(n)}
+              onRenderTextLayerSuccess={() => onTextLayer(n)}
+            >
+              <PdfHighlightLayer highlights={highlights} hoveredId={hoveredId} openThreadId={openThreadId} />
+            </Page>
+          </div>
+        )}
+      </div>
+      {drawn && text && (
+        <PdfThreadMarkers
+          highlights={highlights}
+          text={text}
+          page={place || { left: 0, top: 0, width }}
+          besidePage={besidePage}
+        />
       )}
     </div>
   );
@@ -188,6 +234,7 @@ export default function PdfReader({
   initialPage,
   onSelection,
   highlights,
+  openThreadId,
   onHighlightTap,
   onHighlightHover,
   bookmark,
@@ -221,6 +268,8 @@ export default function PdfReader({
   const holdForCrop = cropMargins && bookCrop === null && !cropWaitOver;
   // The pages the crop would cut, each with its own height / width: they are shown whole.
   const [wholePages, setWholePages] = useState<ReadonlyMap<number, number>>(() => new Map());
+  // Where each drawn page's text starts, read once from its text layer: Thread markers go left of it.
+  const [pageTexts, setPageTexts] = useState<ReadonlyMap<number, PageText>>(() => new Map());
   const crop = cropMargins && bookCrop && bookCrop !== NO_CROP ? bookCrop : null;
   // The pages' column, inside its padding: the room a fitted page has.
   const [container, setContainer] = useState({ width: 0, height: 0 });
@@ -248,6 +297,8 @@ export default function PdfReader({
     fit === 'page' && aspect > 0 ? Math.min(container.width, Math.floor(container.height / boxAspect)) : container.width;
   // The width the whole page is drawn at, so the zoom percentage is the page's real scale with a crop too.
   const pageWidth = zoom === null ? fitted / boxShare : realWidth * zoom;
+  // The slots are centred in the column; a page narrower than it has room beside it.
+  const besidePage = Math.max(0, (container.width - pageWidth * boxShare) / 2);
   const scale = realWidth > 0 ? pageWidth / realWidth : 0;
   const zoomIn = zoomStep(scale, 1);
   const zoomOut = zoomStep(scale, -1);
@@ -405,9 +456,15 @@ export default function PdfReader({
     onHighlightHover?.(null);
   }
 
-  /** A tap on a highlight; the end of a drag (a selection being made) is not a tap. */
+  /** A tap on a Thread marker or a highlight; the end of a drag (a selection being made) is not a tap. */
   function onClick(e: MouseEvent) {
     if (!lastReleaseWasTap.current) return;
+    const marker = (e.target as Element).closest<HTMLElement>('[data-thread-marker]');
+    if (marker) {
+      const ids = marker.dataset.threadMarker?.split(' ') ?? [];
+      onHighlightTap(ids.flatMap((id) => highlights.filter((h) => h.threadId === id)));
+      return;
+    }
     const pageEl = (e.target as Element).closest<HTMLElement>('.react-pdf__Page[data-page-number]');
     if (!pageEl) return;
     const r = pageEl.getBoundingClientRect();
@@ -453,6 +510,12 @@ export default function PdfReader({
     if (cropRef.current) checkCrop(canvas, pageNumber, cropRef.current);
   }, [checkCrop]);
   const byPage = useMemo(() => highlightsByPage(highlights), [highlights]);
+
+  const readPageText = useCallback((pageNumber: number) => {
+    const pageEl = scrollRef.current?.querySelector<HTMLElement>(`[data-slot="${pageNumber}"] .react-pdf__Page`);
+    const text = pageEl && pageTextOf(pageEl);
+    if (text) setPageTexts((pages) => (pages.has(pageNumber) ? pages : new Map(pages).set(pageNumber, text)));
+  }, []);
 
   function onScroll() {
     // A glide has named its page already; the view only passes through the pages on the way.
@@ -586,7 +649,11 @@ export default function PdfReader({
                       ownAspect={crop ? (wholePages.get(n) ?? null) : null}
                       highlights={byPage.get(n) ?? NO_HIGHLIGHTS}
                       hoveredId={hovered?.page === n ? hovered.id : null}
+                      openThreadId={openThreadId}
+                      text={pageTexts.get(n) ?? null}
+                      besidePage={besidePage}
                       onDrawn={showAtPixelSize}
+                      onTextLayer={readPageText}
                     />
                   ))}
                 </div>

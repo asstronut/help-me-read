@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
+import { DEFAULT_SETTINGS as DEFAULTS } from '../helpers/default-settings';
 
 test.use({ storageState: 'tests/e2e/.auth/owner.json' });
 
@@ -31,7 +32,12 @@ const EPUB_SEGMENTS = [
 ];
 
 /** A book with its fixture stored and its text prepared, arranged through the API. */
-async function addBook(page: Page, format: 'pdf' | 'epub'): Promise<string> {
+async function addBook(
+  page: Page,
+  format: 'pdf' | 'epub',
+  fixture = `sample.${format}`,
+  segments = format === 'pdf' ? PDF_SEGMENTS : EPUB_SEGMENTS,
+): Promise<string> {
   const created = await page.request.post('/api/books', {
     data: { title: 'Sample Book', author: null, format, sizeBytes: 100 },
   });
@@ -42,13 +48,13 @@ async function addBook(page: Page, format: 'pdf' | 'epub'): Promise<string> {
   const put = await fetch(signedUploadUrl, {
     method: 'PUT',
     headers: { 'content-type': format === 'pdf' ? 'application/pdf' : 'application/epub+zip' },
-    body: readFileSync(`tests/fixtures/sample.${format}`),
+    body: readFileSync(`tests/fixtures/${fixture}`),
   });
   expect(put.ok).toBe(true);
-  const segments = await page.request.post(`/api/books/${bookId}/segments`, {
-    data: { segments: format === 'pdf' ? PDF_SEGMENTS : EPUB_SEGMENTS, done: true },
+  const prepared = await page.request.post(`/api/books/${bookId}/segments`, {
+    data: { segments, done: true },
   });
-  expect(segments.status()).toBe(204);
+  expect(prepared.status()).toBe(204);
   return bookId;
 }
 
@@ -149,6 +155,8 @@ async function savedHighlights(page: Page, bookId: string): Promise<{ id: string
 }
 
 const noteMarks = (page: Page, n: number) => pdfPage(page, n).locator('[data-note-mark]');
+/** A PDF page's Thread markers: beside its lines, in its slot rather than on the page, as they can stand beside it. */
+const pdfMarkers = (page: Page, n: number) => page.locator(`[data-slot="${n}"] [data-thread-marker]`);
 
 test.beforeEach(async ({ page }) => {
   const { books } = (await (await page.request.get('/api/books')).json()) as {
@@ -217,7 +225,7 @@ test('the note editor changes the colour and deletes the highlight', async ({ pa
   await expect.poll(() => savedHighlights(page, bookId), { timeout: 10_000 }).toEqual([]);
 });
 
-test('a thread on a selection across a page break is underlined on its start page only', async ({
+test('a thread on a selection across a page break is underlined and marked on its start page only', async ({
   page,
 }) => {
   await openPdf(page);
@@ -238,8 +246,17 @@ test('a thread on a selection across a page break is underlined on its start pag
     const box = (await mark.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(pageBox.y);
     expect(box.y + box.height).toBeLessThanOrEqual(pageBox.y + pageBox.height);
-    await expect(mark).toHaveCSS('border-bottom-style', 'dotted');
   }
+
+  // One marker, in the margin beside the line the thread starts on.
+  await expect(pdfMarkers(page, 1)).toHaveCount(1);
+  await expect(pdfMarkers(page, 2)).toHaveCount(0);
+  await expect(pdfMarkers(page, 1)).toHaveAttribute('data-thread-count', '1');
+  const marker = (await pdfMarkers(page, 1).boundingBox())!;
+  const firstLine = await pdfTextBox(page, 1, 'Across');
+  expect(marker.y + marker.height / 2).toBeGreaterThan(firstLine.y);
+  expect(marker.y + marker.height / 2).toBeLessThan(firstLine.y + firstLine.height);
+  expect(marker.x + marker.width).toBeLessThanOrEqual(firstLine.x + 1);
 });
 
 test('tapping a thread highlight reopens its thread with the saved answers', async ({ page }) => {
@@ -255,6 +272,121 @@ test('tapping a thread highlight reopens its thread with the saved answers', asy
   await tap(page, pdfPage(page, 2).locator('[data-highlight-kind="thread"]'));
   await expect(panel(page).getByRole('article')).toHaveCount(1);
   await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+});
+
+test("tapping a thread's marker in the margin reopens its thread with the saved answers", async ({ page }) => {
+  await openPdf(page);
+  await defineEphemeral(page);
+
+  await page.reload();
+  await showPdfPage(page, 2);
+  await expect(panel(page)).toHaveCount(0);
+  await tap(page, pdfMarkers(page, 2));
+  await expect(panel(page).getByRole('article')).toHaveCount(1);
+  await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+});
+
+test("the open thread's words have a wash while its panel is open", async ({ page }) => {
+  await openPdf(page);
+  // A new thread gets it once it is saved.
+  await defineEphemeral(page);
+  const washed = pdfPage(page, 2).locator('[data-thread-open]');
+  await expect(washed).not.toHaveCount(0);
+
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await expect(washed).toHaveCount(0);
+  // Without the panel the pages are wider, and the reader shows the first one again.
+  await showPdfPage(page, 2);
+  await tap(page, pdfMarkers(page, 2));
+  await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+  await expect(washed).not.toHaveCount(0);
+});
+
+test('with white margins cropped, a thread is marked only where the margin beside its text is wide enough', async ({
+  page,
+}, testInfo) => {
+  const bookId = await addBook(page, 'pdf');
+  await page.addInitScript(() => localStorage.setItem('hmr.cropPdfMargins', 'true'));
+  await page.goto(`/read/${bookId}`);
+  // Cropped: the slot shows only part of the page.
+  await expect
+    .poll(() =>
+      page
+        .locator('[data-slot="2"]')
+        .evaluate((slot) => slot.getBoundingClientRect().width / slot.querySelector('.react-pdf__Page')!.getBoundingClientRect().width),
+    )
+    .toBeLessThan(0.9);
+  await defineEphemeral(page);
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await expect(pdfPage(page, 2).locator('[data-highlight-kind="thread"]')).not.toHaveCount(0);
+
+  // The crop leaves this sample a margin of about 26px beside its text on the desktop project's
+  // 1280px window, and about 8px on the phone's 375px: a marker needs 19.
+  if (testInfo.project.name === 'phone') {
+    await expect(pdfMarkers(page, 2)).toHaveCount(0);
+    await tap(page, pdfPage(page, 2).locator('[data-highlight-kind="thread"]'));
+    await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+  } else {
+    await expect(pdfMarkers(page, 2)).toHaveCount(1);
+  }
+});
+
+test('in a PDF with two columns, a thread in the right column is marked between the columns', async ({ page }) => {
+  const paragraphs = Array.from({ length: 12 }, (_, i) => `Right line ${i + 1} has the old bridge in it.`);
+  const bookId = await addBook(page, 'pdf', 'columns.pdf', [{ seq: 0, label: 'Page 1', paragraphs }]);
+  await page.goto(`/read/${bookId}`);
+  await expect(textLayer(page, 1)).toContainText('Right line 12');
+  for (const text of ['Left line 5', 'Right line 5', 'across both']) {
+    // Closing the panel widens the page on a desktop, which draws its text again: until then a
+    // selection can be lost, or its words not be there.
+    await expect(async () => {
+      await selectOnPage(page, 1, text);
+      await expect(menu(page)).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+    await menu(page).getByRole('group', { name: 'Actions' }).getByRole('button', { name: 'Define' }).click();
+    await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+    await panel(page).getByRole('button', { name: 'Close' }).click();
+    await expect(panel(page)).toHaveCount(0);
+  }
+  await expect(pdfMarkers(page, 1)).toHaveCount(3);
+
+  /** Expects one marker level with `text`, ending where it starts, once the page has its text again. */
+  const expectMarkerBeside = (text: string) =>
+    expect(async () => {
+      const words = await pdfTextBox(page, 1, text);
+      const boxes = await pdfMarkers(page, 1).evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as Box));
+      const middle = (b: Box) => b.y + b.height / 2;
+      expect(boxes.filter((b) => Math.abs(b.x + b.width - words.x) < 2 && Math.abs(middle(b) - middle(words)) < 3)).toHaveLength(1);
+    }).toPass({ timeout: 10_000 });
+  await expectMarkerBeside('Left line 5');
+  await expectMarkerBeside('Right line 5');
+  // The title runs across both columns, so its marker is in the page's margin.
+  await expectMarkerBeside('A page');
+
+  const words = await pdfTextBox(page, 1, 'Right line 5');
+  await page.mouse.click(words.x - 8, words.y + words.height / 2);
+  await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+  const open = pdfPage(page, 1).locator('[data-thread-open]');
+  await expect(open).toHaveCount(1);
+  await expect(async () => {
+    const box = (await open.boundingBox())!;
+    expect(overlapOf(await pdfTextBox(page, 1, 'Right line 5'), box)).toBeGreaterThan(0);
+  }).toPass({ timeout: 10_000 });
+});
+
+test('in Dark, thread markers are dark on a PDF page that keeps its white paper', async ({ page }) => {
+  await page.request.put('/api/settings', { data: { ...DEFAULTS, theme: 'dark' } });
+  try {
+    await openPdf(page);
+    await defineEphemeral(page);
+    await expect(pdfMarkers(page, 2)).toHaveCSS('color', 'rgb(157, 180, 211)');
+    await page.evaluate(() => localStorage.setItem('hmr.keepPdfColours', 'true'));
+    await page.reload();
+    await showPdfPage(page, 2);
+    await expect(pdfMarkers(page, 2)).toHaveCSS('color', 'rgb(61, 90, 128)');
+  } finally {
+    await page.request.put('/api/settings', { data: DEFAULTS });
+  }
 });
 
 /** The frame foliate renders the current chapter into. */
@@ -345,6 +477,48 @@ async function settledWordCentre(page: Page, frame: Frame, marker: string, word:
 }
 
 const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+/**
+ * The Thread markers beside the chapter's lines, whether their layer has been drawn, and how many
+ * washes there are. foliate draws in a closed shadow root, so they are reached through its view.
+ */
+async function epubMarks(page: Page): Promise<{ drawn: boolean; markers: { count: number; box: Box }[]; washes: number }> {
+  return page.evaluate(() => {
+    type Shown = { overlayer?: { element: SVGSVGElement } };
+    const view = document.querySelector('foliate-view') as (Element & { renderer: { getContents(): Shown[] } }) | null;
+    const overlay = view?.renderer.getContents()[0]?.overlayer?.element;
+    const layer = overlay?.querySelector('[data-thread-markers]');
+    return {
+      drawn: Boolean(layer),
+      markers: [...(layer?.querySelectorAll('[data-thread-marker]') ?? [])].map((m) => {
+        const r = m.getBoundingClientRect();
+        return {
+          count: Number(m.getAttribute('data-thread-count')),
+          box: { x: r.left, y: r.top, width: r.width, height: r.height },
+        };
+      }),
+      washes: overlay?.querySelectorAll('[data-thread-open]').length ?? 0,
+    };
+  });
+}
+
+/** The one marker's centre once the chapter has stopped moving (opening the panel re-lays it out on desktop). */
+async function settledMarkerCentre(page: Page) {
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const { markers } = await epubMarks(page);
+        const now = JSON.stringify(markers);
+        const same = now === last && markers.length === 1;
+        last = now;
+        return same;
+      },
+      { intervals: [250] },
+    )
+    .toBe(true);
+  return centre((await epubMarks(page)).markers[0].box);
+}
 
 async function selectInParagraph(frame: Frame, marker: string, word: string) {
   await frame.evaluate(
@@ -439,6 +613,122 @@ test('a note and a thread on the same EPUB words are both reachable', async ({ p
   await expect(editor(page).getByRole('button', { name: 'Pink' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+/** Starts a thread with `action` on `word` in paragraph `marker`, waits for its answer, and closes it. */
+async function epubThread(page: Page, frame: Frame, marker: string, word: string, action: string) {
+  await selectInParagraph(frame, marker, word);
+  await menu(page).getByRole('group', { name: 'Actions' }).getByRole('button', { name: action }).click();
+  await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await expect(panel(page)).toHaveCount(0);
+}
+
+test('two threads on one EPUB line share a marker with their count, and its taps open each in turn', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', "a phone's margin is too narrow for markers at the default line width");
+  const frame = await openEpub(page);
+  await epubWordOnScreen(page, frame, 'P6', 'stone');
+  // "stone bridges" is on P6's first line.
+  await epubThread(page, frame, 'P6', 'stone', 'Define');
+  await epubThread(page, frame, 'P6', 'bridges', 'Explain');
+  await expect.poll(async () => (await epubMarks(page)).markers.map((m) => m.count)).toEqual([2]);
+
+  // Beside the line, left of its first word.
+  const line = await epubWordBox(page, frame, 'P6', 'P6');
+  const { x, y } = await settledMarkerCentre(page);
+  expect(y).toBeGreaterThan(line.y);
+  expect(y).toBeLessThan(line.y + line.height);
+  expect(x).toBeLessThan(line.x);
+
+  // The most recent first, with its words washed while it is open; the next tap opens the other.
+  await page.mouse.click(x, y);
+  await expect(panel(page)).toContainText('“bridges”');
+  await expect.poll(async () => (await epubMarks(page)).washes).toBe(1);
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await expect.poll(async () => (await epubMarks(page)).washes).toBe(0);
+  const again = await settledMarkerCentre(page);
+  await page.mouse.click(again.x, again.y);
+  await expect(panel(page)).toContainText('“stone”');
+
+  // Deleting one leaves the line's marker with the other.
+  await panel(page).getByRole('button', { name: 'Delete thread' }).click();
+  await panel(page).getByRole('button', { name: 'Yes, delete' }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(async () => (await epubMarks(page)).markers.map((m) => m.count)).toEqual([1]);
+});
+
+test('on a phone with the wide line width, a thread has no marker and its underline still opens it', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone', 'the phone project has the phone size');
+  await page.addInitScript(() => localStorage.setItem('hmr.lineWidth', 'wide'));
+  const frame = await openEpub(page);
+  await epubThread(page, frame, 'P1', 'quiet', 'Define');
+
+  await expect.poll(() => epubMarks(page)).toMatchObject({ drawn: true, markers: [] });
+  const word = await settledWordCentre(page, frame, 'P1', 'quiet');
+  await page.mouse.click(word.x, word.y);
+  await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
+});
+
+/** A tablet held sideways (an 11-inch iPad), used with a finger: the text in two columns. */
+test.describe('on a tablet', () => {
+  test.use({ viewport: { width: 1194, height: 834 }, hasTouch: true });
+  test.beforeEach(({}, info) => test.skip(info.project.name !== 'desktop', 'the desktop project runs the tablet tests'));
+
+  test('a tap on a marker in the left margin opens its thread and does not turn back a page', async ({ page }) => {
+    const frame = await openEpub(page);
+    // Past the first page, so there is a page to turn back to.
+    await epubWordOnScreen(page, frame, 'P10', 'P10');
+    const book = (await page.locator('foliate-view').boundingBox())!;
+    const frameBox = (await (await frame.frameElement()).boundingBox())!;
+    // A paragraph that starts on this page's left column, and its second word.
+    const [marker, word] = await frame.evaluate(
+      ({ left, right, top, bottom }) => {
+        for (const p of document.querySelectorAll('p')) {
+          const range = document.createRange();
+          range.selectNodeContents(p.firstChild!);
+          const r = range.getClientRects()[0];
+          if (r && r.left > left && r.right < right && r.top > top && r.bottom < bottom) return p.textContent!.split(' ');
+        }
+        throw new Error('no paragraph starts in the left column');
+      },
+      {
+        left: book.x - frameBox.x,
+        right: book.x + book.width / 2 - frameBox.x,
+        top: book.y - frameBox.y,
+        bottom: book.y + book.height - frameBox.y,
+      },
+    );
+    expect(marker).not.toBe('P1');
+    await epubThread(page, frame, marker, word, 'Define');
+
+    const at = await settledMarkerCentre(page);
+    // In the left third, where a tap would otherwise turn back a page.
+    expect(at.x).toBeLessThan(book.x + book.width / 3);
+    const before = await epubWordBox(page, frame, marker, word);
+    await page.touchscreen.tap(at.x, at.y);
+    await expect(panel(page)).toContainText(`“${word}”`);
+
+    // Closing the panel lays the book out as before: on the same page, so the words are where they were.
+    await panel(page).getByRole('button', { name: 'Close' }).click();
+    let last = '';
+    await expect
+      .poll(
+        async () => {
+          const now = JSON.stringify(await epubWordBox(page, frame, marker, word));
+          const same = now === last;
+          last = now;
+          return same;
+        },
+        { intervals: [250] },
+      )
+      .toBe(true);
+    const after = await epubWordBox(page, frame, marker, word);
+    expect(Math.abs(after.x - before.x)).toBeLessThan(2);
+  });
+});
+
 /** Opens a Define thread on "Ephemeral" (page 2) and returns its id once answered. */
 async function defineEphemeral(page: Page): Promise<string> {
   await expect(textLayer(page, 2)).toContainText('Ephemeral');
@@ -452,11 +742,12 @@ async function defineEphemeral(page: Page): Promise<string> {
   return threadId;
 }
 
-test('deleting a thread from its panel removes its highlight and the thread', async ({ page }) => {
+test('deleting a thread from its panel removes its highlight, its marker and the thread', async ({ page }) => {
   await openPdf(page);
   const threadId = await defineEphemeral(page);
   const marks = pdfPage(page, 2).locator('[data-highlight-kind="thread"]');
   await expect(marks).not.toHaveCount(0);
+  await expect(pdfMarkers(page, 2)).toHaveCount(1);
 
   await panel(page).getByRole('button', { name: 'Delete thread' }).click();
   await expect(panel(page).getByText('Delete this conversation?')).toBeVisible();
@@ -464,6 +755,7 @@ test('deleting a thread from its panel removes its highlight and the thread', as
 
   await expect(panel(page)).toHaveCount(0);
   await expect(marks).toHaveCount(0);
+  await expect(pdfMarkers(page, 2)).toHaveCount(0);
   expect((await page.request.get(`/api/threads/${threadId}`)).status()).toBe(404);
 });
 
