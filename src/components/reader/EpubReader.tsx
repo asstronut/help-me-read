@@ -24,7 +24,7 @@ import { watchPageTaps, watchTaps } from '@/lib/selection/tap';
 import { watchSelection } from '@/lib/selection/watch';
 import { useShownTheme } from '@/lib/settings/theme-client';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
-import { THREAD_ICON_PATH } from '@/components/ui/icons';
+import { THREAD_ICON_PATH, THREADS_ICON_PATHS } from '@/components/ui/icons';
 import type { ReaderControls } from './reader-controls';
 import { BookmarkButton, type BookmarkActions } from './BookmarkButton';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
@@ -42,6 +42,7 @@ import {
   markerTarget,
   threadMarkers,
   type Box,
+  type Column,
   type ThreadMarker,
 } from './thread-markers';
 
@@ -265,57 +266,47 @@ function wash(rects: readonly Box[]): SVGElement {
 }
 
 /**
- * The chapter's columns, in the overlay's coordinates: the left edge of the column an x is in,
- * and the margin left of each column. foliate pads the chapter by half its column gap and sets
+ * The chapter's column a box is in, in the overlay's coordinates. foliate pads the chapter by half its column gap and sets
  * the columns a page's width / their number apart, so each column has half the gap free on its left.
  */
-function columnsOf(doc: Document): { columnLeft: (x: number) => number; lane: number } {
+function columnsOf(doc: Document): (box: Box) => Column {
   const style = (doc.defaultView ?? window).getComputedStyle(doc.documentElement);
   const padding = parseFloat(style.paddingLeft);
   const gap = parseFloat(style.columnGap) || 0;
   const page = parseFloat(style.width);
   const count = Math.max(1, Math.floor((page - 2 * padding + gap) / (parseFloat(style.columnWidth) + gap)));
   const pitch = page / count;
-  return { columnLeft: (x) => padding + Math.floor((x - padding + gap / 2) / pitch) * pitch, lane: gap / 2 };
+  return ({ left }) => ({ left: padding + Math.floor((left - padding + gap / 2) / pitch) * pitch, lane: gap / 2 });
 }
 
 /**
- * A Thread marker: a speech bubble beside its line, MARKER_AIR left of the text; for a line with
- * several Threads, filled, with how many. Drawn as the PDF reader's MarkerIcon is.
+ * A Thread marker: a speech bubble beside its line, MARKER_AIR left of the text; two for a line
+ * with several Threads. Drawn as ThreadIcon and ThreadsIcon are.
  */
 function markerIcon(marker: ThreadMarker): SVGElement {
   const count = marker.threadIds.length;
   const g = document.createElementNS(SVG_NS, 'g');
   g.setAttribute('data-thread-marker', marker.threadIds.join(' '));
   g.setAttribute('data-thread-count', String(count));
-  const x = marker.columnLeft - MARKER_AIR - MARKER_SIZE;
+  const x = marker.column.left - MARKER_AIR - MARKER_SIZE;
   const y = (marker.top + marker.bottom - MARKER_SIZE) / 2;
   g.setAttribute('transform', `translate(${x} ${y}) scale(${MARKER_SIZE / 24})`);
-  const bubble = document.createElementNS(SVG_NS, 'path');
-  bubble.setAttribute('d', THREAD_ICON_PATH);
-  bubble.setAttribute('stroke-width', '2');
-  bubble.setAttribute('stroke-linejoin', 'round');
-  bubble.setAttribute('stroke-linecap', 'round');
-  // Styles, not attributes: only a style can read the theme's CSS variables.
-  bubble.style.stroke = THREAD_MARKER;
-  bubble.style.fill = count > 1 ? THREAD_MARKER : 'none';
-  g.append(bubble);
+  const draw = (d: string, paint: 'fill' | 'stroke') => {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('stroke-linecap', 'round');
+    // Styles, not attributes: only a style can read the theme's CSS variables.
+    path.style.fill = paint === 'fill' ? THREAD_MARKER : 'none';
+    path.style.stroke = paint === 'stroke' ? THREAD_MARKER : 'none';
+    g.append(path);
+  };
   if (count > 1) {
-    const label = document.createElementNS(SVG_NS, 'text');
-    for (const [name, value] of Object.entries({
-      x: '12',
-      y: '10.5',
-      'text-anchor': 'middle',
-      'dominant-baseline': 'central',
-      'font-size': '13',
-      'font-weight': '700',
-    })) {
-      label.setAttribute(name, value);
-    }
-    label.style.fill = 'var(--bg)';
-    label.style.fontFamily = 'var(--font-geist-sans), sans-serif';
-    label.textContent = String(count);
-    g.append(label);
+    draw(THREADS_ICON_PATHS.behind, 'fill');
+    draw(THREADS_ICON_PATHS.front, 'stroke');
+  } else {
+    draw(THREAD_ICON_PATH, 'stroke');
   }
   return g;
 }
@@ -390,8 +381,8 @@ export default function EpubReader({
   const drawnOpenRef = useRef<string | null>(null);
   // Where each thread annotation in the shown section was last drawn, by CFI: its markers go beside it.
   const threadRectsRef = useRef(new Map<string, Box[]>());
-  // The markers drawn now, and the margin they were drawn in, for finding the one under a tap.
-  const markersRef = useRef<{ markers: ThreadMarker[]; lane: number }>({ markers: [], lane: 0 });
+  // The markers drawn now, for finding the one under a tap.
+  const markersRef = useRef<ThreadMarker[]>([]);
   const markerFrameRef = useRef(0);
   useEffect(() => {
     lookRef.current = look;
@@ -419,7 +410,6 @@ export default function EpubReader({
     const overlay = shown?.overlayer?.element;
     if (!shown || !overlay) return;
     overlay.querySelector(':scope > [data-thread-markers]')?.remove();
-    const { columnLeft, lane } = columnsOf(shown.doc);
     const rects = threadRectsRef.current;
     const threads = highlightsRef.current.flatMap((h) => {
       const drawnAt = h.anchor.format === 'epub' ? rects.get(h.anchor.cfi) : undefined;
@@ -427,8 +417,8 @@ export default function EpubReader({
       // A range starting at an element's edge has an empty first box.
       return [{ id: h.threadId, rects: drawnAt.filter((r) => r.right > r.left) }];
     });
-    const markers = threadMarkers(threads, columnLeft, lane);
-    markersRef.current = { markers, lane };
+    const markers = threadMarkers(threads, columnsOf(shown.doc));
+    markersRef.current = markers;
     const layer = document.createElementNS(SVG_NS, 'g');
     layer.setAttribute('data-thread-markers', '');
     layer.append(...markers.map(markerIcon));
@@ -442,9 +432,8 @@ export default function EpubReader({
 
   /** The marker under a point in the shown section, in its overlay's coordinates. */
   const markerAt = useCallback((x: number, y: number) => {
-    const { markers, lane } = markersRef.current;
-    return markers.find((m) => {
-      const target = markerTarget(m, lane);
+    return markersRef.current.find((m) => {
+      const target = markerTarget(m);
       return x >= target.left && x < target.right && y >= target.top && y < target.bottom;
     });
   }, []);
@@ -542,7 +531,7 @@ export default function EpubReader({
           tapOpenedHighlight = true;
           const threads = marker.threadIds.flatMap((id) => highlightsRef.current.filter((h) => h.threadId === id));
           const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
-          const target = markerTarget(marker, markersRef.current.lane);
+          const target = markerTarget(marker);
           const dx = frame?.left ?? 0;
           const dy = frame?.top ?? 0;
           onHighlightTapRef.current(threads, {

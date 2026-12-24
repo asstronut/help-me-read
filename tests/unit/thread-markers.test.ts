@@ -8,13 +8,12 @@ const line = (n: number, left = 60, right = 200, height = 20): Box => ({
   top: 100 + n * 30,
   bottom: 100 + n * 30 + height,
 });
-const oneColumn = () => 40;
-const LANE = 24;
+const oneColumn = (lane = 24) => () => ({ left: 40, lane });
 
 describe('threadMarkers', () => {
   it('puts one marker beside the line a Thread starts on', () => {
-    expect(threadMarkers([{ id: 'a', rects: [line(2)] }], oneColumn, LANE)).toEqual([
-      { top: 160, bottom: 180, columnLeft: 40, threadIds: ['a'] },
+    expect(threadMarkers([{ id: 'a', rects: [line(2)] }], oneColumn())).toEqual([
+      { top: 160, bottom: 180, column: { left: 40, lane: 24 }, threadIds: ['a'] },
     ]);
   });
 
@@ -24,16 +23,15 @@ describe('threadMarkers', () => {
         { id: 'older', rects: [line(0, 60, 100)] },
         { id: 'newer', rects: [line(0, 150, 220)] },
       ],
-      oneColumn,
-      LANE,
+      oneColumn(),
     );
     expect(markers).toHaveLength(1);
     expect(markers[0].threadIds).toEqual(['newer', 'older']);
   });
 
   it('marks a Thread across two lines on its first line only', () => {
-    expect(threadMarkers([{ id: 'a', rects: [line(3, 120), line(4, 40, 90)] }], oneColumn, LANE)).toEqual([
-      { top: 190, bottom: 210, columnLeft: 40, threadIds: ['a'] },
+    expect(threadMarkers([{ id: 'a', rects: [line(3, 120), line(4, 40, 90)] }], oneColumn())).toEqual([
+      { top: 190, bottom: 210, column: { left: 40, lane: 24 }, threadIds: ['a'] },
     ]);
   });
 
@@ -43,8 +41,7 @@ describe('threadMarkers', () => {
         { id: 'a', rects: [line(1)] },
         { id: 'b', rects: [line(2)] },
       ],
-      oneColumn,
-      LANE,
+      oneColumn(),
     );
     expect(markers.map((m) => m.threadIds)).toEqual([['a'], ['b']]);
   });
@@ -58,8 +55,7 @@ describe('threadMarkers', () => {
         { id: 'a', rects: [tall] },
         { id: 'b', rects: [short] },
       ],
-      oneColumn,
-      LANE,
+      oneColumn(),
     );
     expect(markers.map((m) => m.threadIds)).toEqual([['b', 'a']]);
   });
@@ -71,33 +67,31 @@ describe('threadMarkers', () => {
         { id: 'a', rects: [{ left: 60, right: 100, top: 100, bottom: 130 }] },
         { id: 'b', rects: [{ left: 60, right: 100, top: 124, bottom: 140 }] },
       ],
-      oneColumn,
-      LANE,
+      oneColumn(),
     );
     expect(markers.map((m) => m.threadIds)).toEqual([['a'], ['b']]);
   });
 
   it('gives the same line in two columns a marker each, beside its own column', () => {
     // Two columns: text from x = 40 and from x = 400.
-    const twoColumns = (x: number) => (x < 380 ? 40 : 400);
+    const twoColumns = ({ left }: Box) => ({ left: left < 380 ? 40 : 400, lane: 24 });
     const markers = threadMarkers(
       [
         { id: 'left', rects: [line(0, 60, 200)] },
         { id: 'right', rects: [line(0, 420, 560)] },
       ],
       twoColumns,
-      LANE,
     );
-    expect(markers.map((m) => [m.columnLeft, m.threadIds])).toEqual([
+    expect(markers.map((m) => [m.column.left, m.threadIds])).toEqual([
       [40, ['left']],
       [400, ['right']],
     ]);
   });
 
   it('draws no markers in a margin narrower than a marker', () => {
-    expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn, MIN_LANE - 1)).toEqual([]);
-    expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn, MIN_LANE)).toHaveLength(1);
+    expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn(MIN_LANE - 1))).toEqual([]);
+    expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn(MIN_LANE))).toHaveLength(1);
     // An EPUB's narrow line width in a 1280px window.
-    expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn, 18.967)).toHaveLength(1);
+    expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn(18.967))).toHaveLength(1);
   });
 });

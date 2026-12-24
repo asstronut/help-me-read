@@ -1,7 +1,9 @@
 import type { CSSProperties } from 'react';
 import { highlightEnd } from '@/lib/reader/highlight-end';
+import { columnAt, type PageLayout } from '@/lib/reader/pdf-columns';
 import type { HighlightView, Rect } from '@/lib/types';
-import { NoteIcon, THREAD_ICON_PATH, ThreadIcon } from '@/components/ui/icons';
+import { cn } from '@/components/ui/cn';
+import { NoteIcon, ThreadIcon, ThreadsIcon } from '@/components/ui/icons';
 import { HIGHLIGHT_HEX, NOTE_MARK_INK, THREAD_MARKER, THREAD_UNDERLINE, THREAD_WASH } from './highlight-colors';
 import { MARKER_AIR, MARKER_SIZE, markerTarget, threadMarkers, type Box } from './thread-markers';
 
@@ -95,13 +97,14 @@ function NoteMarks({ highlights }: { highlights: HighlightView[] }) {
   );
 }
 
-/** Where a page's text starts, as a share of its width, and the page's own height / width; read from its text layer. */
-export type PageText = { left: number; aspect: number };
+/** A page's lines and columns, and its own height / width; read from its text layer. */
+export type PageText = PageLayout & { aspect: number };
 
 /**
- * The Thread markers beside one page's lines, in the margin left of its text: the page's own
- * margin and the room beside the page, as much of it as shows. They are placed in the page's slot
- * (`page` is where the whole page is drawn in it, which a crop moves), outside the crop's clip.
+ * The Thread markers beside one page's lines, in the margin left of their column: for the first
+ * column the page's own margin and the room beside the page, as much of it as shows; for another
+ * one the gap between the columns. They are placed in the page's slot (`page` is where the whole
+ * page is drawn in it, which a crop moves), outside the crop's clip.
  * A tap on one is handled by the reader, which finds its Threads in `data-thread-marker`.
  */
 export function PdfThreadMarkers({
@@ -123,13 +126,25 @@ export function PdfThreadMarkers({
     top: page.top + r.y * height,
     bottom: page.top + (r.y + r.h) * height,
   });
-  const columnLeft = page.left + text.left * page.width;
-  const lane = besidePage + columnLeft;
+  const columnOf = (box: Box) => {
+    const column = columnAt(text, {
+      left: (box.left - page.left) / page.width,
+      right: (box.right - page.left) / page.width,
+      top: (box.top - page.top) / page.width,
+      bottom: (box.bottom - page.top) / page.width,
+    });
+    const left = page.left + column.left * page.width;
+    return { left, lane: column === text.columns[0] ? besidePage + left : column.room * page.width };
+  };
   const threads = highlights.flatMap((h) =>
     h.kind === 'thread' && h.threadId !== null ? [{ id: h.threadId, rects: pdfRects(h).map(toPx) }] : [],
   );
-  return threadMarkers(threads, () => columnLeft, lane).map((marker) => {
-    const target = markerTarget(marker, lane);
+  return threadMarkers(threads, columnOf).map((marker) => {
+    const target = markerTarget(marker);
+    const MarkerIcon = marker.threadIds.length > 1 ? ThreadsIcon : ThreadIcon;
+    // A crop can leave the icon partly off the page. Where Dark keeps the paper white, the icon then
+    // takes a piece of paper with it, as its colour there is too dark for Dark's background.
+    const offPage = target.right - MARKER_AIR - MARKER_SIZE < 0;
     return (
       <div
         key={marker.threadIds.join()}
@@ -146,23 +161,14 @@ export function PdfThreadMarkers({
           color: THREAD_MARKER,
         }}
       >
-        <MarkerIcon count={marker.threadIds.length} />
+        <MarkerIcon
+          size={MARKER_SIZE}
+          strokeWidth={2}
+          className={cn('shrink-0 rounded-[3px]', offPage && '[.dark_[data-pdf-colours=keep]_&]:bg-(--pdf-paper)')}
+        />
       </div>
     );
   });
-}
-
-/** A speech bubble; for a line with several Threads, filled, with how many. */
-function MarkerIcon({ count }: { count: number }) {
-  if (count === 1) return <ThreadIcon size={MARKER_SIZE} strokeWidth={2} />;
-  return (
-    <svg width={MARKER_SIZE} height={MARKER_SIZE} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d={THREAD_ICON_PATH} fill="currentColor" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" />
-      <text x="12" y="10.5" textAnchor="middle" dominantBaseline="central" fontSize="13" fontWeight="700" style={{ fill: 'var(--bg)' }}>
-        {count}
-      </text>
-    </svg>
-  );
 }
 
 /** The highlights under a point given as fractions of the page, most recent first. */

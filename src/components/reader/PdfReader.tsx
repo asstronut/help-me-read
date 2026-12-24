@@ -16,6 +16,7 @@ import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/Page/TextLayer.css';
 import { currentPdfItem, pdfContents, type ContentsItem } from '@/lib/reader/contents';
 import { listenForPageKeys, type PageTurn } from '@/lib/reader/page-keys';
+import { pageLayout, type PageBox } from '@/lib/reader/pdf-columns';
 import {
   NO_CROP,
   detectCrop,
@@ -99,15 +100,24 @@ function mostVisiblePage(container: HTMLElement): number | null {
   return best;
 }
 
-/** Where a drawn page's text starts and the page's shape, from its text layer; null for a page without text. */
+/** A drawn page's lines, columns and shape, from its text layer; null for a page without text. */
 function pageTextOf(pageEl: HTMLElement): PageText | null {
   const page = pageEl.getBoundingClientRect();
-  let left = Infinity;
-  for (const span of pageEl.querySelectorAll('.react-pdf__Page__textContent span')) {
+  if (page.width === 0) return null;
+  const pieces: PageBox[] = [];
+  // A tagged PDF's text layer also has spans around its pieces of text.
+  for (const span of pageEl.querySelectorAll('.react-pdf__Page__textContent span:not(:has(span))')) {
     const r = span.getBoundingClientRect();
-    if (r.width > 0 && span.textContent?.trim()) left = Math.min(left, r.left);
+    if (r.width === 0 || !span.textContent?.trim()) continue;
+    pieces.push({
+      left: (r.left - page.left) / page.width,
+      right: (r.right - page.left) / page.width,
+      top: (r.top - page.top) / page.width,
+      bottom: (r.bottom - page.top) / page.width,
+    });
   }
-  return left === Infinity || page.width === 0 ? null : { left: (left - page.left) / page.width, aspect: page.height / page.width };
+  const layout = pageLayout(pieces);
+  return layout && { ...layout, aspect: page.height / page.width };
 }
 
 const NO_HIGHLIGHTS: HighlightView[] = [];
@@ -139,7 +149,7 @@ type SlotProps = {
   /** The note highlight under the mouse, on this page. */
   hoveredId: string | null;
   openThreadId: string | null;
-  /** Where the page's text starts; null until its text layer is read. */
+  /** Where the page's text is; null until its text layer is read. */
   text: PageText | null;
   /** The room between the reading column's left edge and the slot. */
   besidePage: number;

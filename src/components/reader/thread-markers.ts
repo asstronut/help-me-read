@@ -1,8 +1,11 @@
 /** A box on screen, in px. Each caller uses one coordinate space for all its boxes. */
 export type Box = { left: number; top: number; right: number; bottom: number };
 
-/** The marker beside one line: the line's vertical extent, the left edge of its column, and its Threads, most recent first. */
-export type ThreadMarker = { top: number; bottom: number; columnLeft: number; threadIds: string[] };
+/** A text column: its left edge, and the empty margin left of it. */
+export type Column = { left: number; lane: number };
+
+/** The marker beside one line: the line's vertical extent, its column, and its Threads, most recent first. */
+export type ThreadMarker = { top: number; bottom: number; column: Column; threadIds: string[] };
 
 /** The marker's icon, in px, and the air between it and the text. */
 export const MARKER_SIZE = 15;
@@ -21,23 +24,21 @@ const sameLine = (a: Span, b: Span) =>
 
 /**
  * One marker per line. `threads` come oldest first; a Thread belongs to the line of its first rect.
- * `columnLeft` gives the left edge of the column an x is in, and `lane` is the margin left of each
- * column. There are no markers when the margin is narrower than MIN_LANE.
+ * `columnOf` gives the column a box is in. A column whose margin is narrower than MIN_LANE gets no markers.
  */
 export function threadMarkers(
   threads: readonly { id: string; rects: readonly Box[] }[],
-  columnLeft: (x: number) => number,
-  lane: number,
+  columnOf: (box: Box) => Column,
 ): ThreadMarker[] {
-  if (lane < MIN_LANE) return [];
   const markers: ThreadMarker[] = [];
   for (const { id, rects } of threads) {
     const first = rects[0];
     if (!first) continue;
-    const left = columnLeft(first.left);
-    const line = markers.find((m) => m.columnLeft === left && sameLine(m, first));
+    const column = columnOf(first);
+    if (column.lane < MIN_LANE) continue;
+    const line = markers.find((m) => m.column.left === column.left && sameLine(m, first));
     if (line) line.threadIds.unshift(id);
-    else markers.push({ top: first.top, bottom: first.bottom, columnLeft: left, threadIds: [id] });
+    else markers.push({ top: first.top, bottom: first.bottom, column, threadIds: [id] });
   }
   return markers;
 }
@@ -46,11 +47,11 @@ export function threadMarkers(
  * A marker's tap target: 44px tall, centred on its line, and as wide as the margin up to 44px,
  * ending at the column's edge so it covers no text. The icon sits at its right, MARKER_AIR from the text.
  */
-export function markerTarget(marker: ThreadMarker, lane: number): Box {
-  const middle = (marker.top + marker.bottom) / 2;
+export function markerTarget({ top, bottom, column }: ThreadMarker): Box {
+  const middle = (top + bottom) / 2;
   return {
-    left: marker.columnLeft - Math.min(lane, TARGET),
-    right: marker.columnLeft,
+    left: column.left - Math.min(column.lane, TARGET),
+    right: column.left,
     top: middle - TARGET / 2,
     bottom: middle + TARGET / 2,
   };
