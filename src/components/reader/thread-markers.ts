@@ -10,8 +10,8 @@ export const MARKER_AIR = 4;
 /** The tallest and widest a marker's tap target gets. */
 const TARGET = 44;
 
-/** The narrowest margin a marker fits in: its icon and its air. */
-export const MIN_LANE = MARKER_SIZE + MARKER_AIR;
+/** The narrowest margin a marker fits in: its icon and its air, less half a px, as layout rounds an EPUB's 19px margin to 18.97. */
+export const MIN_LANE = MARKER_SIZE + MARKER_AIR - 0.5;
 
 type Span = Pick<Box, 'top' | 'bottom'>;
 

@@ -97,5 +97,7 @@ describe('threadMarkers', () => {
   it('draws no markers in a margin narrower than a marker', () => {
     expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn, MIN_LANE - 1)).toEqual([]);
     expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn, MIN_LANE)).toHaveLength(1);
+    // An EPUB's narrow line width in a 1280px window.
+    expect(threadMarkers([{ id: 'a', rects: [line(0)] }], oneColumn, 18.967)).toHaveLength(1);
   });
 });

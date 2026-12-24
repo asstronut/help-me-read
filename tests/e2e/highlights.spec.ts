@@ -315,7 +315,7 @@ test('with white margins cropped, a thread is marked only where the margin besid
   await expect(pdfPage(page, 2).locator('[data-highlight-kind="thread"]')).not.toHaveCount(0);
 
   // The crop leaves this sample a margin of about 26px beside its text on the desktop project's
-  // 1280px window, and about 8px on the phone's 375px: a marker needs 20.
+  // 1280px window, and about 8px on the phone's 375px: a marker needs 19.
   if (testInfo.project.name === 'phone') {
     await expect(pdfMarkers(page, 2)).toHaveCount(0);
     await tap(page, pdfPage(page, 2).locator('[data-highlight-kind="thread"]'));
