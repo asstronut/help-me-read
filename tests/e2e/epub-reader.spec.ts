@@ -244,6 +244,7 @@ test('a bookmark names its chapter, and keeps its place in the text when the tex
   await page.getByRole('button', { name: 'Previous page' }).click();
   await expect(button.locator('svg')).toHaveAttribute('fill', 'none');
   expect(await isOnScreen(page, cfi)).toBe(false);
+  await page.waitForTimeout(300); // foliate-js also ignores a jump asked for within 100 ms of a page turn
 
   await button.click();
   await page.getByRole('menuitem', { name: 'Go to bookmark – One', exact: true }).click();
