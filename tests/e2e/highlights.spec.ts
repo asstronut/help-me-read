@@ -337,9 +337,12 @@ test('in a PDF with two columns, a thread in the right column is marked between 
   await page.goto(`/read/${bookId}`);
   await expect(textLayer(page, 1)).toContainText('Right line 12');
   for (const text of ['Left line 5', 'Right line 5', 'across both']) {
-    // Closing the panel widens the page on a desktop, which draws its text again.
-    await expect(textLayer(page, 1)).toContainText(text);
-    await selectOnPage(page, 1, text);
+    // Closing the panel widens the page on a desktop, which draws its text again: until then a
+    // selection can be lost, or its words not be there.
+    await expect(async () => {
+      await selectOnPage(page, 1, text);
+      await expect(menu(page)).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await menu(page).getByRole('group', { name: 'Actions' }).getByRole('button', { name: 'Define' }).click();
     await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
     await panel(page).getByRole('button', { name: 'Close' }).click();
@@ -347,29 +350,28 @@ test('in a PDF with two columns, a thread in the right column is marked between 
   }
   await expect(pdfMarkers(page, 1)).toHaveCount(3);
 
-  /** How many markers are level with `text` and end where it starts. */
-  const markersBeside = async (text: string) => {
-    const words = await pdfTextBox(page, 1, text);
-    const boxes = await pdfMarkers(page, 1).evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as Box));
-    const middle = (b: Box) => b.y + b.height / 2;
-    return boxes.filter((b) => Math.abs(b.x + b.width - words.x) < 2 && Math.abs(middle(b) - middle(words)) < 3).length;
-  };
-  await expect.poll(() => markersBeside('Left line 5')).toBe(1);
-  await expect.poll(() => markersBeside('Right line 5')).toBe(1);
+  /** Expects one marker level with `text`, ending where it starts, once the page has its text again. */
+  const expectMarkerBeside = (text: string) =>
+    expect(async () => {
+      const words = await pdfTextBox(page, 1, text);
+      const boxes = await pdfMarkers(page, 1).evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as Box));
+      const middle = (b: Box) => b.y + b.height / 2;
+      expect(boxes.filter((b) => Math.abs(b.x + b.width - words.x) < 2 && Math.abs(middle(b) - middle(words)) < 3)).toHaveLength(1);
+    }).toPass({ timeout: 10_000 });
+  await expectMarkerBeside('Left line 5');
+  await expectMarkerBeside('Right line 5');
   // The title runs across both columns, so its marker is in the page's margin.
-  await expect.poll(() => markersBeside('A page')).toBe(1);
+  await expectMarkerBeside('A page');
 
   const words = await pdfTextBox(page, 1, 'Right line 5');
   await page.mouse.click(words.x - 8, words.y + words.height / 2);
   await expect(panel(page).getByRole('article').first()).toContainText('MOCK ANSWER');
   const open = pdfPage(page, 1).locator('[data-thread-open]');
   await expect(open).toHaveCount(1);
-  await expect
-    .poll(async () => {
-      const box = await open.boundingBox();
-      return box ? overlapOf(await pdfTextBox(page, 1, 'Right line 5'), box) : 0;
-    })
-    .toBeGreaterThan(0);
+  await expect(async () => {
+    const box = (await open.boundingBox())!;
+    expect(overlapOf(await pdfTextBox(page, 1, 'Right line 5'), box)).toBeGreaterThan(0);
+  }).toPass({ timeout: 10_000 });
 });
 
 test('in Dark, thread markers are dark on a PDF page that keeps its white paper', async ({ page }) => {
