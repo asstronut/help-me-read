@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import {
+  PDF_ANCHOR,
   PDF_SEGMENTS,
   createThread,
   lastPrompt,
@@ -65,10 +66,19 @@ describe('threads: first answer', () => {
     const got = await api.get(`/api/threads/${threadId}`);
     expect(got.status).toBe(200);
     const body = (await got.json()) as {
-      thread: { id: string; action: string; scope: string; highlightId: string; quote: string };
+      thread: Record<string, unknown>;
       messages: { role: string; content: string; modelId: string; status: string }[];
     };
-    expect(body.thread).toEqual({ id: threadId, action: 'define', scope: 'page', highlightId, quote: 'steep' });
+    // The highlight's place and its segment's label, so the thread panel can go to it.
+    expect(body.thread).toEqual({
+      id: threadId,
+      action: 'define',
+      scope: 'page',
+      highlightId,
+      quote: 'steep',
+      anchor: PDF_ANCHOR,
+      segmentLabel: 'Page 1',
+    });
     const answers = body.messages.filter((m) => m.role === 'assistant');
     expect(answers).toHaveLength(1);
     expect(answers[0]).toMatchObject({

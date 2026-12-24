@@ -18,20 +18,22 @@ import {
   type LineWidth,
   type Typeface,
 } from '@/lib/reader/reading-prefs';
+import { isOnPage, pageEnds, textOnPage, type PageEnds } from '@/lib/reader/text-on-page';
 import { captureEpubSelection } from '@/lib/selection/capture-epub';
 import { watchPageTaps, watchTaps } from '@/lib/selection/tap';
 import { watchSelection } from '@/lib/selection/watch';
 import { useShownTheme } from '@/lib/settings/theme-client';
 import type { HighlightView, ReaderSelection } from '@/lib/types';
 import type { ReaderControls } from './reader-controls';
+import { BookmarkButton, type BookmarkActions } from './BookmarkButton';
 import { ContentsOutline, ContentsRail } from './ContentsOutline';
-import { HIGHLIGHT_HEX, HIGHLIGHT_INKS } from './highlight-colors';
+import { HIGHLIGHT_HEX, HIGHLIGHT_INKS, NOTE_MARK_INK } from './highlight-colors';
 import { PageTurnEdge } from './PageTurnEdge';
 import { ProgressFooter } from './ProgressFooter';
 import { ReaderTopBar } from './ReaderTopBar';
 import { ReadingSettings, TypographyOptions } from './ReadingSettings';
 import type { SelectionBox } from './SelectionMenu';
-import { SM, TOUCH, useMediaQuery } from './useMediaQuery';
+import { MOUSE, SM, TOUCH, useMediaQuery } from './useMediaQuery';
 import { usePositionSaver } from './usePositionSaver';
 
 type Props = {
@@ -41,10 +43,13 @@ type Props = {
   initialCfi: string | null;
   onSelection: (selection: ReaderSelection | null, box?: SelectionBox) => void;
   highlights: HighlightView[];
-  /** The highlights under a tap, most recent first. */
-  onHighlightTap: (highlights: HighlightView[]) => void;
-  /** False while a side panel takes the room beside the book. */
-  roomBeside: boolean;
+  /** The highlights under a tap, most recent first, and where their words are on screen. */
+  onHighlightTap: (highlights: HighlightView[], box: SelectionBox) => void;
+  /** The note highlight under the mouse and where its words are, or null when it leaves (a mouse only). */
+  onHighlightHover?: (highlight: HighlightView | null, box?: SelectionBox) => void;
+  /** The page moved: a turn, a jump, a new layout. */
+  onMove?: () => void;
+  bookmark: BookmarkActions;
   highlightsOpen: boolean;
   onHighlights: () => void;
   /** The book's languages, last in Aa. */
@@ -188,9 +193,47 @@ function byCfi(highlights: HighlightView[]): Map<string, HighlightView[]> {
   return map;
 }
 
-const looks = (group: HighlightView[]) => group.map((h) => `${h.id}:${h.kind}:${h.color}`).join();
+const looks = (group: HighlightView[]) => group.map((h) => `${h.id}:${h.kind}:${h.color}:${Boolean(h.note)}`).join();
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** NoteIcon's lines, in its 24px box. */
+const NOTE_ICON_PATHS = ['M5 4h14v11l-5 5H5z', 'M14 20v-5h5'];
+
+/**
+ * The mark on a highlight that has a note: a dot in its colour at the end of its last line, in
+ * the gap above it so it covers no words (as on a PDF page). Drawn at full strength, unlike the tint.
+ */
+function noteMark(rects: DOMRect[], color: string): SVGElement | null {
+  const last = rects[rects.length - 1];
+  if (!last) return null;
+  const cx = last.right + 2;
+  const cy = last.top - 5;
+  const g = document.createElementNS(SVG_NS, 'g');
+  g.setAttribute('data-note-mark', '');
+  const dot = document.createElementNS(SVG_NS, 'circle');
+  dot.setAttribute('cx', String(cx));
+  dot.setAttribute('cy', String(cy));
+  dot.setAttribute('r', '8');
+  dot.setAttribute('fill', color);
+  // A ring of the page's colour sets the dot off from the line above.
+  dot.setAttribute('stroke', getComputedStyle(document.documentElement).getPropertyValue('--bg') || '#fff');
+  dot.setAttribute('stroke-width', '2');
+  const icon = document.createElementNS(SVG_NS, 'g');
+  icon.setAttribute('transform', `translate(${cx - 5} ${cy - 5}) scale(${10 / 24})`);
+  icon.setAttribute('fill', 'none');
+  icon.setAttribute('stroke', NOTE_MARK_INK);
+  icon.setAttribute('stroke-width', '2.6');
+  icon.setAttribute('stroke-linecap', 'round');
+  icon.setAttribute('stroke-linejoin', 'round');
+  for (const d of NOTE_ICON_PATHS) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    icon.append(path);
+  }
+  g.append(dot, icon);
+  return g;
+}
 
 /**
  * What a tap on the text does, by where it lands across the book: the left third turns back, the
@@ -211,7 +254,9 @@ export default function EpubReader({
   onSelection,
   highlights,
   onHighlightTap,
-  roomBeside,
+  onHighlightHover,
+  onMove,
+  bookmark,
   highlightsOpen,
   onHighlights,
   languageOptions,
@@ -233,6 +278,8 @@ export default function EpubReader({
   const [fraction, setFraction] = useState<number | null>(null);
   // The CFI of the page the reader is on.
   const [cfi, setCfi] = useState<string | null>(null);
+  // The first word and the end of that page, for the bookmark.
+  const [ends, setEnds] = useState<PageEnds | null>(null);
   const [contents, setContents] = useState<EpubContents | null>(null);
   // foliate's id of the contents entry the page is in.
   const [tocId, setTocId] = useState<number | null>(null);
@@ -246,6 +293,10 @@ export default function EpubReader({
   const lookRef = useRef(look);
   const onSelectionRef = useRef(onSelection);
   const onHighlightTapRef = useRef(onHighlightTap);
+  const onHighlightHoverRef = useRef(onHighlightHover);
+  const onMoveRef = useRef(onMove);
+  const canHover = useMediaQuery(MOUSE);
+  const canHoverRef = useRef(canHover);
   const highlightsRef = useRef(highlights);
   // What the view has been asked to draw, by CFI, oldest first.
   const drawnRef = useRef(new Map<string, HighlightView[]>());
@@ -253,6 +304,9 @@ export default function EpubReader({
     lookRef.current = look;
     onSelectionRef.current = onSelection;
     onHighlightTapRef.current = onHighlightTap;
+    onHighlightHoverRef.current = onHighlightHover;
+    onMoveRef.current = onMove;
+    canHoverRef.current = canHover;
     highlightsRef.current = highlights;
   });
 
@@ -311,11 +365,19 @@ export default function EpubReader({
       if (cancelled) return;
       view = document.createElement('foliate-view') as View;
       view.style.cssText = 'display:block;width:100%;height:100%';
+      // foliate also reports the same place again (after a tap, say): only a new place is a move.
+      let shownCfi: string | null = null;
       view.addEventListener('relocate', (e) => {
-        const { cfi, fraction, tocItem } = (e as CustomEvent<RelocateDetail>).detail;
+        const { cfi, range, fraction, tocItem } = (e as CustomEvent<RelocateDetail>).detail;
+        const current = e.currentTarget as View;
         setCfi(cfi);
+        const text = textOnPage(range);
+        const section = current.renderer.getContents().find((c) => c.doc === range.startContainer.ownerDocument);
+        setEnds(pageEnds(text && section ? current.getCFI(section.index, text) : cfi));
         if (typeof fraction === 'number') setFraction(fraction);
         setTocId(tocItem?.id ?? null);
+        if (shownCfi !== null && cfi !== shownCfi) onMoveRef.current?.();
+        shownCfi = cfi;
       });
       view.addEventListener('load', (e) => {
         const { doc, index } = (e as CustomEvent<SectionLoadDetail>).detail;
@@ -342,11 +404,33 @@ export default function EpubReader({
         });
         // A click in the text moves the focus into the chapter's iframe, so its keys come from there.
         const unwatchKeys = listenForPageKeys(doc, turnPage);
+        // Over a highlight the pointer says it can be clicked; a note highlight is reported for its hint.
+        let hoveredValue: string | null = null;
+        const onMouseMove = (e: MouseEvent) => {
+          if (!canHoverRef.current) return;
+          const shown = current.renderer.getContents().find((c) => c.doc === doc);
+          const [value, range] = (e.buttons === 0 && shown?.overlayer?.hitTest({ x: e.clientX, y: e.clientY })) || [];
+          const group = value ? drawnRef.current.get(value) : undefined;
+          doc.documentElement.style.cursor = group ? 'pointer' : '';
+          if ((value ?? null) === hoveredValue) return;
+          hoveredValue = value ?? null;
+          const note = group?.findLast((h) => h.kind === 'note') ?? null;
+          onHighlightHoverRef.current?.(note, note && range ? boxInViewport(range) : undefined);
+        };
+        const onMouseLeave = () => {
+          if (hoveredValue === null) return;
+          hoveredValue = null;
+          onHighlightHoverRef.current?.(null);
+        };
+        doc.addEventListener('mousemove', onMouseMove);
+        doc.documentElement.addEventListener('mouseleave', onMouseLeave);
         unwatch = () => {
           unwatchSelection();
           unwatchTaps();
           unwatchPageTaps();
           unwatchKeys();
+          doc.removeEventListener('mousemove', onMouseMove);
+          doc.documentElement.removeEventListener('mouseleave', onMouseLeave);
         };
       });
       // Each shown section gets a fresh overlay: draw its highlights again.
@@ -362,6 +446,8 @@ export default function EpubReader({
         if (!group) return;
         // Fills first, so a thread underline on the same words stays on top.
         const ordered = [...group.filter((h) => h.kind === 'note'), ...group.filter((h) => h.kind === 'thread')];
+        // The newest note with words in it gets the mark.
+        const noted = group.findLast((h) => h.kind === 'note' && h.note);
         draw((rects) => {
           const g = document.createElementNS(SVG_NS, 'g');
           for (const h of ordered) {
@@ -371,15 +457,18 @@ export default function EpubReader({
                 : Overlayer.highlight(rects, { color: HIGHLIGHT_HEX[h.color] }),
             );
           }
+          const mark = noted && noteMark(rects, HIGHLIGHT_HEX[noted.color]);
+          if (mark) g.append(mark);
           return g;
         });
       });
       view.addEventListener('show-annotation', (e) => {
         if (!lastReleaseWasTap) return;
-        const group = drawnRef.current.get((e as CustomEvent<ShowAnnotationDetail>).detail.value);
+        const { value, range } = (e as CustomEvent<ShowAnnotationDetail>).detail;
+        const group = drawnRef.current.get(value);
         if (!group) return;
         tapOpenedHighlight = true;
-        onHighlightTapRef.current([...group].reverse());
+        onHighlightTapRef.current([...group].reverse(), boxInViewport(range));
       });
       host.append(view);
       await view.open(fileUrl);
@@ -415,6 +504,7 @@ export default function EpubReader({
     if (cfi !== null) save({ cfi }, fraction, chapter);
   }, [cfi, fraction, chapter, save]);
 
+  const marked = bookmark.bookmark?.location;
   const outline = {
     items: contents?.items ?? null,
     currentId,
@@ -447,6 +537,15 @@ export default function EpubReader({
           />
           {languageOptions}
         </ReadingSettings>
+        <BookmarkButton
+          {...bookmark}
+          place={
+            ends && fraction !== null
+              ? { location: { cfi: ends.first }, progress: Math.min(Math.max(fraction, 0), 1), chapter: chapter ?? null }
+              : null
+          }
+          here={ends !== null && marked !== undefined && 'cfi' in marked && isOnPage(marked.cfi, ends)}
+        />
       </ReaderTopBar>
       {status}
       {error && (
@@ -457,7 +556,6 @@ export default function EpubReader({
       {/* The ☰ button's 18px icon is 13px into its 44px box: line the icon up with the text. */}
       <ContentsRail
         {...outline}
-        roomBeside={roomBeside}
         top={TEXT_TOP - 13}
         className="group"
         outlineClassName={hideControls}

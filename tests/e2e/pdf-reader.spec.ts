@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type JSHandle, type Page } from '@playwright/test';
+import { expect, test, type ElementHandle, type JSHandle, type Page } from '@playwright/test';
 
 test.use({ storageState: 'tests/e2e/.auth/owner.json' });
 
@@ -39,7 +39,8 @@ test('the library title opens the reader on the first page', async ({ page }) =>
   await addSamplePdf(page);
   await page.goto('/library');
   await page.getByRole('link', { name: 'Sample Book' }).click();
-  await expect(page).toHaveURL(/\/read\/[0-9a-f-]+$/);
+  // The first visit to a reader waits for `next dev` to compile the /read route.
+  await expect(page).toHaveURL(/\/read\/[0-9a-f-]+$/, { timeout: 30_000 });
   await expect(currentPage(page)).toHaveAttribute('data-page-number', '1');
   await expect(pageInput(page)).toHaveValue('1');
   await expect(currentPage(page).locator('.react-pdf__Page__textContent')).toContainText('bank');
@@ -64,13 +65,53 @@ test('the toolbar moves between pages and the reader returns to the saved page',
   await expect(pageInput(page)).toHaveValue('1');
 });
 
+test('going back to the library and opening the book again shows the page it was left on', async ({ page }) => {
+  await addSamplePdf(page, CONTENTS_PDF);
+  await page.goto('/library');
+  await page.getByRole('link', { name: 'Sample Book' }).click();
+  await pageInput(page).fill('4');
+  await pageInput(page).press('Enter');
+  await expect(currentPage(page)).toHaveAttribute('data-page-number', '4');
+
+  // The reader stays mounted, hidden, while the library shows, and its PDF is reloaded on the way back.
+  for (let visit = 0; visit < 3; visit++) {
+    await page.getByRole('link', { name: 'Library' }).click();
+    await page.getByRole('link', { name: 'Sample Book' }).first().click();
+    await expect(pageInput(page)).toHaveValue('4');
+    await expect(page.locator('[data-slot="4"] canvas')).toBeInViewport();
+    await expectPageShown(await scrollerOf(page), 4);
+  }
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not open this PDF.' })).toHaveCount(0);
+});
+
 test('typing a page number jumps to it', async ({ page }) => {
   const id = await addSamplePdf(page);
   await page.goto(`/read/${id}`);
   await pageInput(page).fill('3');
   await pageInput(page).press('Enter');
   await expect(currentPage(page)).toHaveAttribute('data-page-number', '3');
-  await expect(currentPage(page)).toBeInViewport({ ratio: 0.5 });
+  await expectPageShown(await scrollerOf(page), 3);
+});
+
+test('a page number typed before the PDF has loaded is kept', async ({ page }) => {
+  const id = await addSamplePdf(page);
+  // Hold the PDF back, so the number is typed while the reader does not yet know how many pages there are.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let requested!: () => void;
+  const asked = new Promise<void>((resolve) => (requested = resolve));
+  await page.route('**/storage/v1/object/sign/**', async (route) => {
+    requested();
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/read/${id}`);
+  await asked;
+  await pageInput(page).fill('3');
+  await pageInput(page).press('Enter');
+  release();
+  await expect(currentPage(page)).toHaveAttribute('data-page-number', '3');
+  await expectPageShown(await scrollerOf(page), 3);
 });
 
 test('the keyboard turns pages, but not while typing a page number', async ({ page }) => {
@@ -254,8 +295,12 @@ test('the page never scrolls sideways on a phone', async ({ page }, testInfo) =>
 });
 
 /** The element the pages scroll in. */
-const scrollerOf = (page: Page) =>
-  page.locator('[data-slot="1"]').evaluateHandle((slot) => slot.closest<HTMLElement>('.overflow-auto')!);
+// Found in one query: a slot can be swapped out while the PDF reloads, and a detached slot has no scroller.
+const scrollerOf = async (page: Page) =>
+  (await page
+    .locator('[data-slot="1"]')
+    .locator('xpath=ancestor::div[contains(concat(" ", @class, " "), " overflow-auto ")][1]')
+    .elementHandle()) as ElementHandle<HTMLElement>;
 
 test('a page change while scrolling by hand neither hides the reader nor moves the view', async ({ page }) => {
   const id = await addSamplePdf(page, CONTENTS_PDF);
@@ -347,7 +392,9 @@ test('pages in view are drawn as the view moves, and pages a screen away are not
   const id = await addSamplePdf(page, CONTENTS_PDF);
   await page.goto(`/read/${id}`);
   await expect(currentPage(page).locator('canvas')).toBeVisible();
-  for (let i = 0; i < 8; i++) await page.getByRole('button', { name: 'Zoom out' }).click();
+  // Out to the smallest zoom, however many steps that is from fitting the width.
+  const zoomOut = page.getByRole('button', { name: 'Zoom out' });
+  while (await zoomOut.isEnabled()) await zoomOut.click();
   await expect(page.getByText('25%', { exact: true })).toBeVisible();
   const scroller = await scrollerOf(page);
 
@@ -366,15 +413,33 @@ test('pages in view are drawn as the view moves, and pages a screen away are not
   await atTop();
 });
 
+// A page's slot is briefly missing while the PDF reloads, as it does on each return to the book.
+// expect.poll fails at once when its callback throws, so a missing slot reads as "not there yet".
+
 /** How far a page's top is from the top of the view, in pixels (a view cannot rest between whole pixels). */
 const pageTopInView = (scroller: JSHandle<HTMLElement>, n: number) =>
-  scroller.evaluate(
-    (el, n) =>
-      Math.abs(el.querySelector(`[data-slot="${n}"]`)!.getBoundingClientRect().top - el.getBoundingClientRect().top),
-    n,
-  );
+  scroller.evaluate((el, n) => {
+    const slot = el.querySelector(`[data-slot="${n}"]`);
+    return slot ? Math.abs(slot.getBoundingClientRect().top - el.getBoundingClientRect().top) : Infinity;
+  }, n);
 const expectPageAtTop = (scroller: JSHandle<HTMLElement>, n: number) =>
   expect.poll(() => pageTopInView(scroller, n)).toBeLessThan(1);
+/**
+ * The view went to page n: its top is at the top of the view, or the view is scrolled as far as
+ * it goes (a last page shorter than the view cannot reach the top).
+ */
+const expectPageShown = (scroller: JSHandle<HTMLElement>, n: number) =>
+  expect
+    .poll(() =>
+      scroller.evaluate((el, n) => {
+        const slot = el.querySelector(`[data-slot="${n}"]`);
+        if (!slot) return false;
+        const top = slot.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        const atEnd = el.scrollTop >= el.scrollHeight - el.clientHeight - 1;
+        return Math.abs(top) < 1 || (atEnd && top > 0 && top < el.clientHeight);
+      }, n),
+    )
+    .toBe(true);
 
 /** Records the view's scrollTop and the current page on every frame, until `stop`. */
 const watchFrames = (scroller: JSHandle<HTMLElement>) =>

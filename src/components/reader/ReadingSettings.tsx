@@ -5,6 +5,7 @@ import { IconButton } from '@/components/ui/IconButton';
 import { InlineAlert } from '@/components/ui/InlineAlert';
 import { LanguagePicker } from '@/components/ui/LanguagePicker';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
+import { TapCatcher } from '@/components/ui/TapCatcher';
 import { cn } from '@/components/ui/cn';
 import { LANGUAGE_LABELS, type BookLanguages, type Languages } from '@/lib/languages';
 import {
@@ -120,18 +121,28 @@ function useThemeChoice() {
 export function ReadingSettings({ children }: { children?: ReactNode }) {
   const id = useId();
   const { theme, choose, error } = useThemeChoice();
+  const popover = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    if (popover.current?.matches(':popover-open')) popover.current.hidePopover();
+  };
   return (
     <>
       <IconButton aria-label="Reading settings" popoverTarget={id} className="font-serif text-[17px]">
         Aa
       </IconButton>
-      {/* A native popover: it closes on Escape and on a click outside it, and sits above the book. */}
+      {/* The browser's own light dismiss misses taps on the EPUB text (an iframe), and would let them turn the page. */}
+      {open && <TapCatcher onTap={close} className="z-44" />}
+      {/* A native popover: it closes on Escape and on a tap outside it, and sits above the book. */}
       <div
+        ref={popover}
         id={id}
         popover="auto"
+        onToggle={(e) => setOpen(e.newState === 'open')}
         role="dialog"
         aria-label="Reading settings"
         className={cn(
+          'popover-motion',
           'fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto',
           'rounded-t-[20px] border-t border-rule bg-surface px-5 pt-2.5 pb-7 text-ink shadow-[0_-8px_30px_var(--shadow)]',
           'backdrop:bg-shadow sm:backdrop:bg-transparent',
@@ -256,24 +267,34 @@ type PdfProps = {
   onFit: (fit: PdfFit) => void;
   keepColours: boolean;
   onKeepColours: (keep: boolean) => void;
+  cropMargins: boolean;
+  onCropMargins: (crop: boolean) => void;
 };
 
-/** A PDF's options: the page is drawn as it is, so only how it fits and its colours in Dark. */
-export function PdfOptions({ fit, onFit, keepColours, onKeepColours }: PdfProps) {
+/** A row with an option's name and its checkbox; the whole row is the 44px target. */
+function CheckRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-sm">
+      <span>{label}</span>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="size-[18px] cursor-pointer accent-ink"
+      />
+    </label>
+  );
+}
+
+/** A PDF's options: the page is drawn as it is, so only how it fits, its colours in Dark and its margins. */
+export function PdfOptions({ fit, onFit, keepColours, onKeepColours, cropMargins, onCropMargins }: PdfProps) {
   return (
     <>
       <Row caption="Fit">
         <SegmentedControl label="Page fit" options={FIT_OPTIONS} value={fit} onChange={onFit} className="flex-1" />
       </Row>
-      <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-sm">
-        <span>Keep PDF colours in Dark</span>
-        <input
-          type="checkbox"
-          checked={keepColours}
-          onChange={(e) => onKeepColours(e.target.checked)}
-          className="size-[18px] cursor-pointer accent-ink"
-        />
-      </label>
+      <CheckRow label="Keep PDF colours in Dark" checked={keepColours} onChange={onKeepColours} />
+      <CheckRow label="Crop white margins" checked={cropMargins} onChange={onCropMargins} />
       <p className="text-xs leading-normal text-muted">
         A PDF keeps its own font and layout. For font and spacing options, read an EPUB.
       </p>

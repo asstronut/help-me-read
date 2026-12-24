@@ -8,8 +8,13 @@ import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { InlineAlert } from '@/components/ui/InlineAlert';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
-import { ArrowUpIcon, CloseIcon, RefreshIcon } from '@/components/ui/icons';
-import type { Action, ContextScope, ReaderSelection } from '@/lib/types';
+import { TapCatcher } from '@/components/ui/TapCatcher';
+import { cn } from '@/components/ui/cn';
+import { ArrowRightIcon, ArrowUpIcon, ChevronLeftIcon, CloseIcon, RefreshIcon } from '@/components/ui/icons';
+import { AnchorSchema } from '@/lib/selection/schema';
+import type { Action, Anchor, ContextScope, ReaderSelection } from '@/lib/types';
+import { goToLabel } from '@/components/reader/go-to';
+import { BACK_CLASSES, BELOW_TOP_BAR } from '@/components/reader/ReaderTopBar';
 import { MessageView } from './MessageView';
 import { ModelSwitcher } from './ModelSwitcher';
 
@@ -19,6 +24,10 @@ type Props = {
   onCreated?: () => void;
   /** The thread was deleted with its highlight. */
   onDeleted?: (highlightId: string) => void;
+  /** Goes to the thread's highlight; `closable` is false while closing the panel would lose a question being typed. */
+  onGoTo?: (anchor: Anchor, closable: boolean) => void;
+  /** Back to the list the thread was opened from. */
+  onBack?: () => void;
 } & (
   | { threadId: string; action?: never; selection?: never }
   | { threadId: null; action: Action; selection: ReaderSelection }
@@ -90,11 +99,15 @@ async function createThread(
   }
 }
 
+/** Where the thread's highlight is: its anchor and the label of its segment (a chapter, or "Page n"). */
+type Place = { anchor: Anchor; segmentLabel: string | null };
+
 type Stored = {
   action: Action;
   scope: ContextScope;
   highlightId: string;
   quote: string;
+  place: Place | null;
   messages: ThreadMessage[];
 };
 
@@ -104,10 +117,18 @@ async function loadThread(threadId: string): Promise<Stored | null> {
     const res = await fetch(`/api/threads/${threadId}`);
     if (!res.ok) return null;
     const body = (await res.json()) as {
-      thread?: { action?: unknown; scope?: unknown; highlightId?: unknown; quote?: unknown };
+      thread?: {
+        action?: unknown;
+        scope?: unknown;
+        highlightId?: unknown;
+        quote?: unknown;
+        anchor?: unknown;
+        segmentLabel?: unknown;
+      };
       messages?: unknown;
     };
-    const { action, scope, highlightId, quote } = body.thread ?? {};
+    const { action, scope, highlightId, quote, anchor, segmentLabel } = body.thread ?? {};
+    const parsedAnchor = AnchorSchema.safeParse(anchor);
     if (
       typeof action !== 'string' ||
       !(action in TITLES) ||
@@ -121,6 +142,9 @@ async function loadThread(threadId: string): Promise<Stored | null> {
       scope: scope === 'book' ? 'book' : 'page',
       highlightId,
       quote: typeof quote === 'string' ? quote : '',
+      place: parsedAnchor.success
+        ? { anchor: parsedAnchor.data, segmentLabel: typeof segmentLabel === 'string' ? segmentLabel : null }
+        : null,
       messages: body.messages as ThreadMessage[],
     };
   } catch {
@@ -152,9 +176,10 @@ function describe(error: APICallError): Problem {
 
 /** A thread beside the reader (a bottom sheet on a phone): answers stream in, with follow-ups, re-ask and retry. */
 export function ThreadPanel(props: Props) {
-  const { onClose, onCreated, onDeleted } = props;
+  const { onClose, onCreated, onDeleted, onGoTo, onBack } = props;
   const [threadId, setThreadId] = useState(props.threadId);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [place, setPlace] = useState<Place | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [action, setAction] = useState<Action | null>(props.action ?? null);
@@ -201,6 +226,7 @@ export function ThreadPanel(props: Props) {
     setScope(stored.scope);
     setQuote(stored.quote);
     setHighlightId(stored.highlightId);
+    setPlace(stored.place);
     setThread(stored.messages);
     setLoaded(true);
   }
@@ -261,6 +287,8 @@ export function ThreadPanel(props: Props) {
     setThreadId(created.threadId);
     setHighlightId(created.highlightId);
     onCreated?.();
+    // The new thread's place, with its segment's label, as a reopened thread has it.
+    void loadThread(created.threadId).then((stored) => setPlace(stored?.place ?? null));
     await send(created.threadId, question === null ? {} : { text: question }, question);
   }
 
@@ -337,149 +365,175 @@ export function ThreadPanel(props: Props) {
     </InlineAlert>
   );
 
+  // On a phone the panel is a sheet over the book, and a tap on the book above it closes it, unless that would
+  // lose something: a question being typed, an answer on its way, or a delete under way.
+  const dismissible = pending === null && !draft.trim() && !confirmingDelete && !deleting;
+
   return (
-    <aside
-      aria-label="Thread"
-      className="fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t border-rule bg-panel font-sans text-ink shadow-[0_-8px_24px_var(--shadow)] md:inset-x-auto md:top-0 md:right-0 md:h-dvh md:w-[420px] md:rounded-none md:border-t-0 md:border-l md:shadow-none"
-    >
-      <header className="flex items-center justify-between gap-2 py-2 pr-2 pl-5 md:pt-4 md:pr-4">
-        <h2 className="text-[11px] font-normal tracking-[0.1em] text-muted uppercase">
-          {action ? TITLES[action] : 'Thread'}
-        </h2>
-        <div className="flex items-center">
-          {highlightId && !confirmingDelete && (
-            <Button variant="danger" onClick={() => setConfirmingDelete(true)} disabled={busy} className="text-[13px]">
-              Delete thread
-            </Button>
-          )}
-          <IconButton aria-label="Close" onClick={onClose}>
-            <CloseIcon />
-          </IconButton>
-        </div>
-      </header>
-      {confirmingDelete && (
-        <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-x-2 rounded-xl bg-danger-tint py-1 pr-1 pl-4 text-sm">
-          <span>Delete this conversation?</span>
-          <div className="flex">
-            <Button variant="danger" onClick={() => void confirmDelete()} disabled={deleting} className="font-medium">
-              Yes, delete
-            </Button>
-            <Button variant="quiet" onClick={() => setConfirmingDelete(false)} disabled={deleting}>
-              Cancel
-            </Button>
+    <>
+      {dismissible && <TapCatcher onTap={onClose} className={cn(BELOW_TOP_BAR, 'z-39 md:hidden')} />}
+      <aside
+        aria-label="Thread"
+        className="fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t border-rule bg-panel font-sans text-ink shadow-[0_-8px_24px_var(--shadow)] md:inset-x-auto md:top-0 md:right-0 md:h-dvh md:w-[420px] md:rounded-none md:border-t-0 md:border-l md:shadow-none"
+      >
+        <header className="flex items-center justify-between gap-2 py-2 pr-2 pl-5 md:pt-4 md:pr-4">
+          <div className="flex min-w-0 items-center gap-1">
+            {onBack && (
+              <button type="button" onClick={onBack} className={cn(BACK_CLASSES, '-ml-3 px-2 text-[13px] text-ink')}>
+                <ChevronLeftIcon />
+                Back
+              </button>
+            )}
+            <h2 className="text-[11px] font-normal tracking-[0.1em] text-muted uppercase">
+              {action ? TITLES[action] : 'Thread'}
+            </h2>
           </div>
-        </div>
-      )}
+          <div className="flex items-center">
+            {highlightId && !confirmingDelete && (
+              <Button variant="danger" onClick={() => setConfirmingDelete(true)} disabled={busy} className="text-[13px]">
+                Delete thread
+              </Button>
+            )}
+            <IconButton aria-label="Close" onClick={onClose}>
+              <CloseIcon />
+            </IconButton>
+          </div>
+        </header>
+        {confirmingDelete && (
+          <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-x-2 rounded-xl bg-danger-tint py-1 pr-1 pl-4 text-sm">
+            <span>Delete this conversation?</span>
+            <div className="flex">
+              <Button variant="danger" onClick={() => void confirmDelete()} disabled={deleting} className="font-medium">
+                Yes, delete
+              </Button>
+              <Button variant="quiet" onClick={() => setConfirmingDelete(false)} disabled={deleting}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
 
-      {composing ? (
-        <form onSubmit={onAsk} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-1 pb-4">
-          {quoted}
-          <label className="flex flex-col gap-1.5 text-[13px]">
-            <span className="font-medium">Your question</span>
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={4}
-              placeholder="What would you like to know about this passage?"
-              className="resize-y rounded-xl border border-rule bg-surface px-3.5 py-3 text-[15px] leading-normal text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
-            />
-          </label>
-          <div className="flex flex-col gap-1.5">
-            {/* The radio group is named "Answer using" too; this is its visible label. */}
-            <span aria-hidden="true" className="text-[13px] font-medium">
-              Answer using
-            </span>
-            <SegmentedControl label="Answer using" options={SCOPES} value={askScope} onChange={setAskScope} />
-            <span className="text-xs leading-snug text-muted">Whole book sends more text, so it costs more.</span>
-          </div>
-          {alert}
-          <div className="mt-auto flex items-center justify-between gap-3">
-            <ModelSwitcher models={available} value={modelId} onChange={setPicked} disabled />
-            <Button type="submit" variant="primary" disabled={busy || !draft.trim()}>
-              Ask
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-5 pt-1 pb-5">
-          {quoted}
-          {thread.map((m) =>
-            m.role === 'user' ? (
-              <p key={m.id} className="max-w-[85%] self-end rounded-2xl bg-chip px-3.5 py-2 text-sm break-words">
-                {m.content}
-              </p>
-            ) : (
-              <MessageView
-                key={m.id}
-                content={m.content}
-                modelLabel={label(m.modelId)}
-                failed={m.status === 'failed'}
-              >
-                {m === latest && (
-                  <Button onClick={reask} disabled={busy} className="text-[13px]">
-                    <RefreshIcon size={14} />
-                    {m.status === 'failed' ? 'Retry' : 'Re-ask'}
-                  </Button>
-                )}
-              </MessageView>
-            ),
-          )}
-          {pending?.question && (
-            <p className="max-w-[85%] self-end rounded-2xl bg-chip px-3.5 py-2 text-sm break-words">
-              {pending.question}
-            </p>
-          )}
-          {pending && streaming && (
-            <MessageView
-              content={textOf(streaming)}
-              modelLabel={label(streaming.metadata?.modelId ?? null)}
-              failed={false}
-            />
-          )}
-          {pending && !streaming && <p className="text-sm text-muted">Thinking…</p>}
-          {alert}
-          {unanswered && !busy && (
-            <Button onClick={reask} className="self-start text-[13px]">
-              <RefreshIcon size={14} />
-              Retry
-            </Button>
-          )}
-        </div>
-      )}
-
-      {!composing && (
-        <footer className="flex flex-col px-4 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-3">
-          {!unanswered && (
-            <form
-              onSubmit={onFollowUp}
-              className="flex items-center gap-2 rounded-[14px] border border-rule bg-surface p-1 pl-3.5 focus-within:outline-2 focus-within:outline-accent"
-            >
-              <label className="sr-only" htmlFor="thread-follow-up">
-                Follow-up
-              </label>
-              <input
-                id="thread-follow-up"
+        {composing ? (
+          <form onSubmit={onAsk} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-1 pb-4">
+            {quoted}
+            <label className="flex flex-col gap-1.5 text-[13px]">
+              <span className="font-medium">Your question</span>
+              <textarea
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder="Ask a follow-up…"
-                className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-ink outline-none placeholder:text-muted"
+                rows={4}
+                placeholder="What would you like to know about this passage?"
+                className="resize-y rounded-xl border border-rule bg-surface px-3.5 py-3 text-[15px] leading-normal text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
               />
-              <button
-                type="submit"
-                aria-label="Send"
-                disabled={busy || !draft.trim() || !threadId}
-                className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] bg-ink text-bg transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40"
+            </label>
+            <div className="flex flex-col gap-1.5">
+              {/* The radio group is named "Answer using" too; this is its visible label. */}
+              <span aria-hidden="true" className="text-[13px] font-medium">
+                Answer using
+              </span>
+              <SegmentedControl label="Answer using" options={SCOPES} value={askScope} onChange={setAskScope} />
+              <span className="text-xs leading-snug text-muted">Whole book sends more text, so it costs more.</span>
+            </div>
+            {alert}
+            <div className="mt-auto flex items-center justify-between gap-3">
+              <ModelSwitcher models={available} value={modelId} onChange={setPicked} disabled />
+              <Button type="submit" variant="primary" disabled={busy || !draft.trim()}>
+                Ask
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-5 pt-1 pb-5">
+            {quoted}
+            {place && onGoTo && (
+              <Button
+                variant="quiet"
+                size="compact"
+                onClick={() => onGoTo(place.anchor, dismissible)}
+                className="-mt-3 -ml-3.5 self-start"
               >
-                <ArrowUpIcon size={16} strokeWidth={1.8} />
-              </button>
-            </form>
-          )}
-          <div className="flex items-center justify-between gap-3 text-xs text-muted">
-            <ModelSwitcher models={available} value={modelId} onChange={setPicked} disabled={busy} />
-            <span className="shrink-0">Context: {scope === 'book' ? 'whole book' : 'this page'}</span>
+                <ArrowRightIcon size={14} />
+                {goToLabel(place.anchor, place.segmentLabel)}
+              </Button>
+            )}
+            {thread.map((m) =>
+              m.role === 'user' ? (
+                <p key={m.id} className="max-w-[85%] self-end rounded-2xl bg-chip px-3.5 py-2 text-sm break-words">
+                  {m.content}
+                </p>
+              ) : (
+                <MessageView
+                  key={m.id}
+                  content={m.content}
+                  modelLabel={label(m.modelId)}
+                  failed={m.status === 'failed'}
+                >
+                  {m === latest && (
+                    <Button onClick={reask} disabled={busy} className="text-[13px]">
+                      <RefreshIcon size={14} />
+                      {m.status === 'failed' ? 'Retry' : 'Re-ask'}
+                    </Button>
+                  )}
+                </MessageView>
+              ),
+            )}
+            {pending?.question && (
+              <p className="max-w-[85%] self-end rounded-2xl bg-chip px-3.5 py-2 text-sm break-words">
+                {pending.question}
+              </p>
+            )}
+            {pending && streaming && (
+              <MessageView
+                content={textOf(streaming)}
+                modelLabel={label(streaming.metadata?.modelId ?? null)}
+                failed={false}
+              />
+            )}
+            {pending && !streaming && <p className="text-sm text-muted">Thinking…</p>}
+            {alert}
+            {unanswered && !busy && (
+              <Button onClick={reask} className="self-start text-[13px]">
+                <RefreshIcon size={14} />
+                Retry
+              </Button>
+            )}
           </div>
-        </footer>
-      )}
-    </aside>
+        )}
+
+        {!composing && (
+          <footer className="flex flex-col px-4 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-3">
+            {!unanswered && (
+              <form
+                onSubmit={onFollowUp}
+                className="flex items-center gap-2 rounded-[14px] border border-rule bg-surface p-1 pl-3.5 focus-within:outline-2 focus-within:outline-accent"
+              >
+                <label className="sr-only" htmlFor="thread-follow-up">
+                  Follow-up
+                </label>
+                <input
+                  id="thread-follow-up"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder="Ask a follow-up…"
+                  className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-ink outline-none placeholder:text-muted"
+                />
+                <button
+                  type="submit"
+                  aria-label="Send"
+                  disabled={busy || !draft.trim() || !threadId}
+                  className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] bg-ink text-bg transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40"
+                >
+                  <ArrowUpIcon size={16} strokeWidth={1.8} />
+                </button>
+              </form>
+            )}
+            <div className="flex items-center justify-between gap-3 text-xs text-muted">
+              <ModelSwitcher models={available} value={modelId} onChange={setPicked} disabled={busy} />
+              <span className="shrink-0">Context: {scope === 'book' ? 'whole book' : 'this page'}</span>
+            </div>
+          </footer>
+        )}
+      </aside>
+    </>
   );
 }

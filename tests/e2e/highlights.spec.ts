@@ -142,6 +142,14 @@ async function openPdf(page: Page): Promise<string> {
   return bookId;
 }
 
+/** The book's highlights as the server has them. */
+async function savedHighlights(page: Page, bookId: string): Promise<{ id: string; note: string | null; color: string }[]> {
+  const res = await page.request.get(`/api/highlights?bookId=${bookId}`);
+  return ((await res.json()) as { highlights: { id: string; note: string | null; color: string }[] }).highlights;
+}
+
+const noteMarks = (page: Page, n: number) => pdfPage(page, n).locator('[data-note-mark]');
+
 test.beforeEach(async ({ page }) => {
   const { books } = (await (await page.request.get('/api/books')).json()) as {
     books: { id: string }[];
@@ -204,10 +212,9 @@ test('the note editor changes the colour and deletes the highlight', async ({ pa
   await tap(page, note);
   await editor(page).getByRole('button', { name: 'Delete' }).click();
   await expect(note).toHaveCount(0);
-  const { highlights } = (await (await page.request.get(`/api/highlights?bookId=${bookId}`)).json()) as {
-    highlights: unknown[];
-  };
-  expect(highlights).toEqual([]);
+  // Undo is offered first; the server is told once its time is up.
+  await expect(page.getByRole('status').filter({ hasText: 'Highlight deleted' })).toBeVisible();
+  await expect.poll(() => savedHighlights(page, bookId), { timeout: 10_000 }).toEqual([]);
 });
 
 test('a thread on a selection across a page break is underlined on its start page only', async ({
@@ -491,4 +498,130 @@ test('a failed thread delete says so and keeps the thread', async ({ page }) => 
   await panel(page).getByRole('button', { name: 'Yes, delete' }).click();
   await expect(panel(page).getByText('Could not delete this thread.')).toBeVisible();
   await expect(pdfPage(page, 2).locator('[data-highlight-kind="thread"]')).not.toHaveCount(0);
+});
+
+test('Note in the menu highlights in the last colour used and opens the editor with the cursor in it', async ({
+  page,
+}, testInfo) => {
+  const bookId = await openPdf(page);
+  // Green becomes the last colour used.
+  await selectOnPage(page, 1, 'The bank was steep.');
+  await menu(page).getByRole('button', { name: 'Highlight green' }).click();
+  await expect(pdfPage(page, 1).locator('[data-highlight-kind="note"]')).toHaveCount(1);
+
+  await selectOnPage(page, 1, 'The river moved slowly');
+  await menu(page).getByRole('button', { name: 'Add note' }).click();
+  await expect(editor(page)).toBeVisible();
+  await expect(editor(page).getByLabel('Note text')).toBeFocused();
+  const notes = pdfPage(page, 1).locator('[data-highlight-kind="note"]');
+  await expect(notes).toHaveCount(2);
+  await expect(notes.nth(1)).toHaveAttribute('data-highlight-color', 'green');
+
+  const card = (await editor(page).boundingBox())!;
+  const highlight = (await notes.nth(1).boundingBox())!;
+  if (testInfo.project.name === 'phone') {
+    // A sheet along the bottom of the screen.
+    expect(card.y + card.height).toBeGreaterThan(page.viewportSize()!.height - 2);
+  } else {
+    // A card hanging from the highlight.
+    expect(card.y).toBeGreaterThan(highlight.y + highlight.height);
+    expect(card.y).toBeLessThan(highlight.y + highlight.height + 40);
+  }
+
+  // Enter starts a new line; Ctrl+Enter saves.
+  await page.keyboard.type('one');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('two');
+  await expect(editor(page).getByLabel('Note text')).toHaveValue('one\ntwo');
+  await page.keyboard.press('Control+Enter');
+  await expect(editor(page)).toHaveCount(0);
+  await expect(noteMarks(page, 1)).toHaveCount(1);
+  await expect.poll(async () => (await savedHighlights(page, bookId)).map((h) => h.note)).toContain('one\ntwo');
+});
+
+test('Undo brings a deleted note back with the same id', async ({ page }) => {
+  const bookId = await openPdf(page);
+  await selectOnPage(page, 1, 'The bank was steep.');
+  await menu(page).getByRole('button', { name: 'Highlight yellow' }).click();
+  const note = pdfPage(page, 1).locator('[data-highlight-kind="note"]');
+  await expect(note).toHaveCount(1);
+  const id = await note.getAttribute('data-highlight-id');
+
+  await tap(page, note);
+  await editor(page).getByRole('button', { name: 'Delete' }).click();
+  await expect(note).toHaveCount(0);
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveAttribute('data-highlight-id', id!);
+  // Past the time Undo is offered, the server still has it.
+  await page.waitForTimeout(6000);
+  expect((await savedHighlights(page, bookId)).map((h) => h.id)).toEqual([id]);
+});
+
+test('unsaved note text is kept as a draft and comes back when the highlight is reopened', async ({ page }) => {
+  const bookId = await openPdf(page);
+  await selectOnPage(page, 1, 'The bank was steep.');
+  await menu(page).getByRole('button', { name: 'Highlight yellow' }).click();
+  const note = pdfPage(page, 1).locator('[data-highlight-kind="note"]');
+
+  await tap(page, note);
+  await editor(page).getByLabel('Note text').fill('half a thought');
+  await page.keyboard.press('Escape');
+  await expect(editor(page)).toHaveCount(0);
+  expect((await savedHighlights(page, bookId))[0].note).toBeNull();
+
+  // Kept in this browser, across a reload.
+  await page.reload();
+  await expect(textLayer(page, 1)).toContainText('steep');
+  await tap(page, note);
+  await expect(editor(page)).toContainText('unsaved draft');
+  await expect(editor(page).getByLabel('Note text')).toHaveValue('half a thought');
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page)).toHaveCount(0);
+
+  await tap(page, note);
+  await expect(editor(page)).not.toContainText('unsaved draft');
+  await expect(editor(page).getByLabel('Note text')).toHaveValue('half a thought');
+});
+
+test('a note that fails to save says so and keeps its text', async ({ page }) => {
+  await openPdf(page);
+  await selectOnPage(page, 1, 'The bank was steep.');
+  await menu(page).getByRole('button', { name: 'Highlight yellow' }).click();
+  const note = pdfPage(page, 1).locator('[data-highlight-kind="note"]');
+  await page.route('**/api/highlights/*', (route) =>
+    route.request().method() === 'PATCH' ? route.abort() : route.continue(),
+  );
+
+  await tap(page, note);
+  await editor(page).getByLabel('Note text').fill('keep me');
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page).getByRole('alert')).toContainText('Could not save');
+  await expect(editor(page).getByLabel('Note text')).toHaveValue('keep me');
+});
+
+test('hovering a highlight says a note can be added, until the first note is saved', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', 'A touch screen has no hover.');
+  await openPdf(page);
+  await selectOnPage(page, 1, 'The bank was steep.');
+  await menu(page).getByRole('button', { name: 'Highlight yellow' }).click();
+  const note = pdfPage(page, 1).locator('[data-highlight-kind="note"]');
+  await expect(note).toHaveCount(1);
+  const hint = page.getByText('Add a note', { exact: true });
+
+  const box = (await note.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(hint).toBeVisible();
+  await page.mouse.move(box.x + box.width / 2, box.y - 200);
+  await expect(hint).toHaveCount(0);
+
+  await tap(page, note);
+  await editor(page).getByLabel('Note text').fill('learned');
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page)).toHaveCount(0);
+
+  await page.mouse.move(box.x + box.width / 2, box.y - 200);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(800);
+  await expect(hint).toHaveCount(0);
 });

@@ -181,3 +181,93 @@ test('the page does not scroll sideways', async ({ page }) => {
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
+
+/** Whether the text an EPUB bookmark points at, e.g. `epubcfi(/6/2!/4/8/1:120)`, is on screen. */
+async function isOnScreen(page: Page, cfi: string): Promise<boolean> {
+  const [, path, offset] = /!([^:]+):(\d+)\)$/.exec(cfi)!;
+  const frame = await chapterFrame(page);
+  return frame.evaluate(
+    ({ steps, offset }) => {
+      // Even steps count elements, odd steps the text between them; the first step is <body>.
+      let node: Node = document.documentElement;
+      for (const step of steps) {
+        node = step % 2 === 0 ? (node as Element).children[step / 2 - 1] : node.childNodes[step - 1];
+      }
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      const r = range.getBoundingClientRect();
+      const left = r.left + window.frameElement!.getBoundingClientRect().left;
+      // As in visibleMarkers: the next page can sit inside the window, clipped by an element around the iframe.
+      for (let el = window.frameElement?.parentElement; el; el = el.parentElement) {
+        if (getComputedStyle(el).overflow === 'visible') continue;
+        const view = el.getBoundingClientRect();
+        if (left < view.left || left + r.width > view.right) return false;
+      }
+      return true;
+    },
+    { steps: path.split('/').filter(Boolean).map((s) => parseInt(s)), offset: Number(offset) },
+  );
+}
+
+test('a bookmark names its chapter, and keeps its place in the text when the text size changes', async ({ page }) => {
+  const id = await addSampleEpub(page);
+  await page.goto(`/read/${id}`);
+  await expect.poll(() => visibleMarkers(page)).toContain('P1');
+  const next = page.getByRole('button', { name: 'Next page' });
+  await next.click();
+  await expect.poll(() => visibleMarkers(page)).not.toContain('P1');
+  await page.waitForTimeout(300); // foliate-js ignores a page turn asked for within 100 ms of the previous one
+  await next.click();
+  await page.waitForTimeout(300);
+
+  await page.getByRole('button', { name: 'Bookmark this page' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Bookmarked One' })).toBeVisible();
+  const button = page.getByRole('button', { name: 'Bookmark, One', exact: true });
+  await expect(button.locator('svg')).toHaveAttribute('fill', 'currentColor');
+  const saved = async () =>
+    (
+      (await (await page.request.get(`/api/books/${id}`)).json()) as {
+        bookmark: { location: { cfi: string } } | null;
+      }
+    ).bookmark?.location.cfi ?? null;
+  await expect.poll(saved).not.toBeNull();
+  const cfi = (await saved())!;
+  expect(await isOnScreen(page, cfi)).toBe(true);
+
+  await page.getByRole('button', { name: 'Reading settings' }).click();
+  const size = page.getByRole('group', { name: 'Font size' });
+  for (let i = 0; i < 3; i++) await size.getByRole('button', { name: 'Larger text' }).click();
+  await expect.poll(() => paragraphFontSize(page)).toBe('24px');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Previous page' }).click();
+  await expect(button.locator('svg')).toHaveAttribute('fill', 'none');
+  expect(await isOnScreen(page, cfi)).toBe(false);
+
+  await button.click();
+  await page.getByRole('menuitem', { name: 'Go to bookmark – One', exact: true }).click();
+  await expect(button.locator('svg')).toHaveAttribute('fill', 'currentColor');
+  expect(await isOnScreen(page, cfi)).toBe(true);
+
+  // It is also where the book opens.
+  await page.getByRole('button', { name: 'Previous page' }).click();
+  await expect(button.locator('svg')).toHaveAttribute('fill', 'none');
+  await page.reload();
+  await expect(button.locator('svg')).toHaveAttribute('fill', 'currentColor');
+  expect(await isOnScreen(page, cfi)).toBe(true);
+});
+
+test('a click on the text closes the bookmark menu without turning the page', async ({ page }) => {
+  const id = await addSampleEpub(page);
+  await page.goto(`/read/${id}`);
+  await expect.poll(() => visibleMarkers(page)).toContain('P1');
+  await page.getByRole('button', { name: 'Bookmark this page' }).click();
+  await page.getByRole('button', { name: 'Bookmark, One', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Bookmark' });
+  await expect(menu).toBeVisible();
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.click(width * 0.75, height * 0.4);
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => visibleMarkers(page)).toContain('P1');
+});

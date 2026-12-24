@@ -48,17 +48,63 @@ test('uploading a PDF shows it with its title and author, and it can be deleted'
 
   // Delete asks first; Cancel keeps the book.
   await askDelete(row);
-  await expect(row).toContainText('Delete this book with its highlights, threads and notes?');
+  await expect(row.getByRole('alertdialog', { name: 'Delete “Sample Book”?' })).toContainText(
+    'Its highlights, threads and notes go too.',
+  );
   await row.getByRole('button', { name: 'Cancel' }).click();
-  await expect(row.getByRole('button', { name: 'Yes, delete' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   await page.reload();
   await expect(row).toBeVisible();
 
   await askDelete(row);
   const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
-  await row.getByRole('button', { name: 'Yes, delete' }).click();
+  await row.getByRole('button', { name: 'Delete', exact: true }).click();
   expect((await deleted).status()).toBe(204);
   await expect(page.getByRole('listitem').filter({ hasText: 'Sample Book' })).toHaveCount(0);
+});
+
+test('a book can be renamed from its ⋯ menu, and Cancel or Escape keeps the old title', async ({
+  page,
+}) => {
+  await page.getByLabel('Choose a book').setInputFiles(SAMPLE_PDF);
+  const row = page.getByRole('listitem').filter({ hasText: 'Sample Book' });
+  await expect(row).toBeVisible();
+
+  await row.getByRole('button', { name: 'Options for Sample Book' }).click();
+  await row.getByRole('button', { name: 'Rename Sample Book' }).click();
+  const field = row.getByRole('textbox', { name: 'Book title' });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Sample Book');
+  await field.fill('Something Else');
+  await row.getByRole('button', { name: 'Cancel' }).click();
+  await expect(field).toHaveCount(0);
+
+  await row.getByRole('button', { name: 'Options for Sample Book' }).click();
+  await row.getByRole('button', { name: 'Rename Sample Book' }).click();
+  await field.fill('Something Else');
+  await field.press('Escape');
+  await expect(field).toHaveCount(0);
+  await expect(row).toContainText('Sample Book');
+
+  // An empty title cannot be saved.
+  await row.getByRole('button', { name: 'Options for Sample Book' }).click();
+  await row.getByRole('button', { name: 'Rename Sample Book' }).click();
+  await field.fill('   ');
+  await expect(row.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  await field.fill('  My Renamed Book ');
+  const saved = page.waitForResponse((r) => r.request().method() === 'PUT');
+  await field.press('Enter');
+  expect((await saved).status()).toBe(200);
+  const renamed = page.getByRole('listitem').filter({ hasText: 'My Renamed Book' });
+  await expect(renamed).toBeVisible();
+  await expect(renamed).toContainText('Test Author');
+  await expect(renamed.getByRole('textbox', { name: 'Book title' })).toHaveCount(0);
+
+  // The new title is stored, and the menu follows it.
+  await page.reload();
+  await expect(renamed).toBeVisible();
+  await expect(renamed.getByRole('button', { name: 'Options for My Renamed Book' })).toBeVisible();
 });
 
 test('a library refresh in flight when a book is deleted does not bring it back', async ({
@@ -88,7 +134,7 @@ test('a library refresh in flight when a book is deleted does not bring it back'
 
   await askDelete(row);
   const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
-  await row.getByRole('button', { name: 'Yes, delete' }).click();
+  await row.getByRole('button', { name: 'Delete', exact: true }).click();
   expect((await deleted).status()).toBe(204);
   await expect(row).toHaveCount(0);
 
@@ -173,7 +219,7 @@ test('a failed delete shows an error and keeps the row', async ({ page }) => {
     route.request().method() === 'DELETE' ? route.fulfill({ status: 500 }) : route.continue(),
   );
   await askDelete(row);
-  await row.getByRole('button', { name: 'Yes, delete' }).click();
+  await row.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(
     page.getByRole('alert').filter({ hasText: 'Could not delete this book. Please try again.' }),
   ).toBeVisible();
@@ -201,7 +247,9 @@ test('the reading progress saved in the reader shows in the library', async ({ p
   await expect(row).toContainText('PDF · New', { timeout: 30_000 });
 
   await row.getByRole('link', { name: 'Sample Book' }).click();
-  await expect(page.getByLabel('Page number')).toHaveValue('1');
+  // When this is the dev server's first visit to a reader, `next dev` compiles the /read route and
+  // then the PDF reader's chunks on the way (about 6s here, against about 1.5s once compiled).
+  await expect(page.getByLabel('Page number')).toHaveValue('1', { timeout: 30_000 });
   const saved = page.waitForRequest(
     (r) => r.method() === 'PUT' && r.url().endsWith('/position') && r.postDataJSON().page === 2,
   );
@@ -219,8 +267,9 @@ test('the reading progress saved in the reader shows in the library', async ({ p
     'aria-valuenow',
     shown!,
   );
-  // A PDF without bookmarks has no chapter to add to the author.
-  await expect(continuing.locator('p', { hasText: /^Test Author$/ })).toBeVisible();
+  // The author is on the cover; a PDF without bookmarks has no chapter to show under the title.
+  await expect(continuing).toContainText('Test Author');
+  await expect(continuing.locator('p', { hasText: /^Test Author$/ })).toHaveCount(0);
   await continuing.getByRole('link', { name: 'Continue' }).click();
   await expect(page.getByLabel('Page number')).toHaveValue('2');
 });
@@ -259,13 +308,13 @@ async function readChapterThree(page: Page, bookId: string, volume: string) {
   expect((await saved).status()).toBe(204);
 }
 
-test('a PDF read to a chapter shows "Author · Chapter" on the Continue reading card', async ({ page }) => {
+test('a PDF read to a chapter shows the chapter under the title on the Continue reading card', async ({ page }) => {
   const bookId = await addContentsBook(page, 'contents.pdf', 'Test Author');
   await readChapterThree(page, bookId, 'Part Two');
 
   await page.goto('/library');
   const continuing = page.getByRole('region', { name: 'Continue reading' });
-  await expect(continuing.getByText('Test Author · Chapter 3')).toBeVisible();
+  await expect(continuing.getByText('Chapter 3', { exact: true })).toBeVisible();
 });
 
 test('an EPUB read to a chapter shows the chapter alone when the book has no author', async ({ page }) => {
@@ -277,14 +326,64 @@ test('an EPUB read to a chapter shows the chapter alone when the book has no aut
   await expect(continuing.getByText('Chapter 3', { exact: true })).toBeVisible();
 });
 
+test('the book on the Continue reading card can be renamed and deleted from its ⋯ menu', async ({ page }) => {
+  const bookId = await addContentsBook(page, 'contents.pdf', 'Test Author');
+  await readChapterThree(page, bookId, 'Part Two');
+  await page.goto('/library');
+  const card = page.getByRole('region', { name: 'Continue reading' });
+  const row = page.getByRole('listitem').filter({ hasText: 'Book' });
+
+  await card.getByRole('button', { name: 'Options for Contents Book' }).click();
+  await card.getByRole('button', { name: 'Rename Contents Book' }).click();
+  // Only the card's copy of the book opens the form; the shelf's stays as it was.
+  await expect(row.getByLabel('Book title')).toHaveCount(0);
+  await card.getByLabel('Book title').fill('Renamed Book');
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(card).toContainText('Renamed Book');
+  await expect(row).toContainText('Renamed Book');
+
+  await card.getByRole('button', { name: 'Options for Renamed Book' }).click();
+  await card.getByRole('button', { name: 'Delete Renamed Book' }).click();
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+  await card.getByRole('button', { name: 'Delete', exact: true }).click();
+  expect((await deleted).status()).toBe(204);
+  await expect(card).toHaveCount(0);
+  await expect(page.getByText('No books yet')).toBeVisible();
+});
+
 test('the ⋯ menu closes with Escape and gives focus back', async ({ page }) => {
   await page.getByLabel('Choose a book').setInputFiles(SAMPLE_PDF);
   const row = page.getByRole('listitem').filter({ hasText: 'Sample Book' });
   const options = row.getByRole('button', { name: 'Options for Sample Book' });
   await options.click();
   await expect(options).toHaveAttribute('aria-expanded', 'true');
-  await expect(row.getByRole('button', { name: 'Delete Sample Book' })).toBeFocused();
+  // Focus goes to the first action, Rename.
+  await expect(row.getByRole('button', { name: 'Rename Sample Book' })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(row.getByRole('button', { name: 'Delete Sample Book' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Rename Sample Book' })).toHaveCount(0);
   await expect(options).toBeFocused();
+});
+
+test('a book with a bookmark shows how far the bookmark is, not the last page read', async ({ page }) => {
+  await page.getByLabel('Choose a book').setInputFiles(SAMPLE_PDF);
+  const row = page.getByRole('listitem').filter({ hasText: 'Sample Book' });
+  await expect(row).toBeVisible();
+  const { books } = (await (await page.request.get('/api/books')).json()) as { books: { id: string }[] };
+  const id = books[0].id;
+  const put = (path: string, data: object) => page.request.put(`/api/books/${id}/${path}`, { data });
+  expect((await put('position', { page: 3, progress: 1, chapter: 'Chapter 3' })).status()).toBe(204);
+  await page.reload();
+  await expect(row).toContainText('PDF · 100%', { timeout: 30_000 });
+  await expect(row).not.toContainText('bookmark');
+
+  expect((await put('bookmark', { page: 1, progress: 0.28, chapter: 'Chapter 1' })).status()).toBe(204);
+  await page.reload();
+  await expect(row).toContainText('PDF · 28% · bookmark p. 1');
+  const continuing = page.getByRole('region', { name: 'Continue reading' });
+  await expect(continuing.getByRole('progressbar', { name: 'Reading progress' })).toHaveAttribute('aria-valuenow', '28');
+  await expect(continuing).toContainText('Chapter 1 · bookmark p. 1');
+
+  expect((await page.request.delete(`/api/books/${id}/bookmark`)).status()).toBe(204);
+  await page.reload();
+  await expect(row).toContainText('PDF · 100%');
 });

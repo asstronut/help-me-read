@@ -11,13 +11,14 @@ import { buildContext } from '@/lib/context/build';
 import type { Languages } from '@/lib/languages';
 import { getBookLanguages } from '@/lib/languages.server';
 import { getSettings } from '@/lib/settings/settings.server';
-import { SelectionSchema } from '@/lib/selection/schema';
+import { AnchorSchema, SelectionSchema } from '@/lib/selection/schema';
 import type { Database } from '@/lib/supabase/database.types';
 import type { TestControls } from '@/lib/test-controls.server';
 import {
   ACTIONS,
   MAX_SELECTION_WORDS,
   type Action,
+  type Anchor,
   type BookFormat,
   type ContextScope,
   type ReaderSelection,
@@ -126,6 +127,7 @@ type ThreadRecord = {
   highlightId: string;
   bookId: string;
   segmentSeq: number;
+  anchor: Anchor;
   quote: string;
   prefix: string;
   book: { title: string; author: string | null; format: BookFormat };
@@ -144,7 +146,7 @@ async function loadThread(supabase: Db, threadId: string): Promise<ThreadRecord>
   const { data, error } = await supabase
     .from('threads')
     .select(
-      'id, action, context_scope, translation_language, answer_language, highlight_id, highlights(book_id, segment_seq, quote, prefix, books(title, author, format))',
+      'id, action, context_scope, translation_language, answer_language, highlight_id, highlights(book_id, segment_seq, anchor, quote, prefix, books(title, author, format))',
     )
     .eq('id', threadId)
     .maybeSingle();
@@ -160,6 +162,7 @@ async function loadThread(supabase: Db, threadId: string): Promise<ThreadRecord>
     highlightId: data.highlight_id,
     bookId: highlight.book_id,
     segmentSeq: highlight.segment_seq,
+    anchor: AnchorSchema.parse(highlight.anchor),
     quote: highlight.quote,
     prefix: highlight.prefix,
     book: { title: book.title, author: book.author, format: book.format as BookFormat },
@@ -183,8 +186,24 @@ async function loadMessages(supabase: Db, threadId: string): Promise<StoredMessa
   }));
 }
 
+/** The label of the segment the thread's highlight is in (a chapter, or "Page n" in a PDF). */
+async function loadSegmentLabel(supabase: Db, thread: ThreadRecord): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('segments')
+    .select('label')
+    .eq('book_id', thread.bookId)
+    .eq('seq', thread.segmentSeq)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.label ?? null;
+}
+
 export async function getThread(supabase: Db, threadId: string) {
   const thread = await loadThread(supabase, threadId);
+  const [segmentLabel, messages] = await Promise.all([
+    loadSegmentLabel(supabase, thread),
+    loadMessages(supabase, threadId),
+  ]);
   return {
     thread: {
       id: thread.id,
@@ -192,8 +211,11 @@ export async function getThread(supabase: Db, threadId: string) {
       scope: thread.scope,
       highlightId: thread.highlightId,
       quote: thread.quote,
+      // Where the highlight is, so the thread panel can go to it.
+      anchor: thread.anchor,
+      segmentLabel,
     },
-    messages: await loadMessages(supabase, threadId),
+    messages,
   };
 }
 

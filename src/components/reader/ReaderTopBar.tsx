@@ -2,7 +2,8 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { IconButton } from '@/components/ui/IconButton';
 import { cn } from '@/components/ui/cn';
-import { BookmarkIcon, ChevronLeftIcon } from '@/components/ui/icons';
+import { insetHover } from '@/components/ui/hover';
+import { ChevronLeftIcon, ListIcon } from '@/components/ui/icons';
 
 type Props = {
   /** The book's title. */
@@ -11,13 +12,27 @@ type Props = {
   chapter?: string | null;
   /** The ☰ contents button, shown here on a phone (on wider screens it sits beside the book). */
   contents?: ReactNode;
-  /** Whether the highlights and threads panel is open, and the bookmark button that opens and closes it. */
+  /** Whether the highlights and threads panel is open, and the list button that opens and closes it. */
   highlightsOpen: boolean;
   onHighlights: () => void;
-  /** The reader's controls on the right, such as Aa (before the bookmark button). */
+  /** The reader's controls on the right, Aa and the bookmark (before the list button). */
   children?: ReactNode;
   className?: string;
 };
+
+/**
+ * Where the book starts, under the bar: 44px controls and `py-1` around them. A tap catcher for a
+ * sheet over the book starts here, so the bar's buttons keep working while the sheet is open.
+ */
+export const BELOW_TOP_BAR = 'top-13';
+
+/** A chevron and a word that go back: “‹ Library” here, “‹ Back” in a thread opened from the list. */
+export const BACK_CLASSES = cn(
+  'inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-[10px] transition-colors hover:text-ink',
+  // The same 32px grey as the icon buttons on the right of the bar.
+  insetHover('row'),
+  'focus-visible:outline-2 focus-visible:outline-accent',
+);
 
 /** The bar above the book: back to the Library, the book's title, and the reader's own controls. */
 export function ReaderTopBar({
@@ -31,13 +46,13 @@ export function ReaderTopBar({
 }: Props) {
   return (
     <header
-      className={cn('flex items-center gap-2 px-2 py-1 text-[13px] text-muted sm:gap-4 sm:px-7', className)}
+      className={cn('flex items-center gap-2 px-2 py-1 text-[14px] text-muted sm:gap-4 sm:px-7', className)}
     >
       {/* The two sides share the space equally, so the title stays centred on the page. */}
       <div className="flex flex-1 basis-0">
         <Link
           href="/library"
-          className="inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-[10px] transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent sm:-ml-2 sm:px-2"
+          className={cn(BACK_CLASSES, 'sm:-ml-2 sm:px-2')}
         >
           <ChevronLeftIcon />
           {/* Just the chevron on a phone, to leave room for the title; the name stays "Library". */}
@@ -45,7 +60,7 @@ export function ReaderTopBar({
         </Link>
         {contents && <div className="sm:hidden">{contents}</div>}
       </div>
-      <div className="min-w-0 truncate text-center text-[11px] tracking-[0.08em] uppercase">
+      <div className="min-w-0 truncate text-center">
         {/* On a phone the chapter alone, when there is one (the title is still read out). */}
         <h1 className={cn('inline', chapter && 'max-sm:sr-only')}>{title}</h1>
         {chapter && (
@@ -61,7 +76,7 @@ export function ReaderTopBar({
       <div className="flex flex-1 basis-0 justify-end gap-1">
         {children}
         <IconButton aria-label="Highlights and threads" aria-pressed={highlightsOpen} onClick={onHighlights}>
-          <BookmarkIcon />
+          <ListIcon />
         </IconButton>
       </div>
     </header>

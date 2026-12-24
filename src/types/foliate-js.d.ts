@@ -11,13 +11,20 @@ declare module 'foliate-js/view.js' {
   /**
    * Detail of the view's `relocate` event. `fraction` is how far through the whole book the
    * current page ends, 0 to 1 (by section sizes; see SectionProgress in progress.js). `tocItem`
-   * is the deepest table-of-contents entry the page is in (TOCProgress.getProgress).
+   * is the deepest table-of-contents entry the page is in (TOCProgress.getProgress). `range` is
+   * what the page shows, and `cfi` names it.
    */
-  export type RelocateDetail = { cfi: string; fraction?: number; tocItem?: TocItem | null };
+  export type RelocateDetail = { cfi: string; range: Range; fraction?: number; tocItem?: TocItem | null };
   /** Detail of the view's `load` event: a section's document has been rendered. */
   export type SectionLoadDetail = { doc: Document; index: number };
+  /** A shown section: its document, and the layer its annotations are drawn on. */
+  export type ShownContent = {
+    doc: Document;
+    index: number;
+    overlayer?: { hitTest(point: { x: number; y: number }): [string, Range] | [] };
+  };
   export class View extends HTMLElement {
-    renderer: HTMLElement & { setStyles(styles: string): void };
+    renderer: HTMLElement & { setStyles(styles: string): void; getContents(): ShownContent[] };
     /** The opened book (set by `open`). */
     book: FoliateBook;
     open(book: string): Promise<void>;
@@ -43,13 +50,15 @@ declare module 'foliate-js/view.js' {
     draw: (fn: DrawFn, options?: Record<string, unknown>) => void;
     annotation: Annotation;
   };
-  /** Detail of `show-annotation`: an annotation was tapped. */
-  export type ShowAnnotationDetail = { value: string };
+  /** Detail of `show-annotation`: an annotation was tapped, over these words. */
+  export type ShowAnnotationDetail = { value: string; index: number; range: Range };
 }
 
 declare module 'foliate-js/epubcfi.js' {
   /** Orders two CFIs by their place in the book: negative, zero or positive. */
   export function compare(a: string, b: string): number;
+  /** The start of a range CFI, or its end with `toEnd`; a CFI of a single point is returned as it is. */
+  export function collapse(cfi: string, toEnd?: boolean): string;
 }
 
 declare module 'foliate-js/overlayer.js' {

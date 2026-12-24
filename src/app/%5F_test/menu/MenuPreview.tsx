@@ -11,6 +11,7 @@ export function MenuPreview({ words }: { words: number }) {
       language="Indonesian"
       onPick={() => undefined}
       onColor={() => undefined}
+      onNote={() => undefined}
     />
   );
 }

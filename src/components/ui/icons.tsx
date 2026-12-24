@@ -57,6 +57,13 @@ export const BookmarkIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Three rows with a dot before each: the highlights and threads panel. */
+export const ListIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+  </Icon>
+);
+
 export const CloseIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6 6l12 12M18 6L6 18" />
@@ -90,6 +97,22 @@ export const MoreIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Three dots stacked: the options for one item, in its corner. */
+export const MoreVerticalIcon = (props: IconProps) => (
+  <Icon fill="currentColor" stroke="none" {...props}>
+    <circle cx="12" cy="5" r="1.6" />
+    <circle cx="12" cy="12" r="1.6" />
+    <circle cx="12" cy="19" r="1.6" />
+  </Icon>
+);
+
+/** An arrow pointing right: go there. */
+export const ArrowRightIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Icon>
+);
+
 /** An arrow pointing up: send. */
 export const ArrowUpIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -116,5 +139,13 @@ export const SearchIcon = (props: IconProps) => (
 export const DownloadIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+  </Icon>
+);
+
+/** A page with a folded corner: a note. */
+export const NoteIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5 4h14v11l-5 5H5z" />
+    <path d="M14 20v-5h5" />
   </Icon>
 );
