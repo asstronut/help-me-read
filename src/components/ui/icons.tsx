@@ -149,3 +149,27 @@ export const NoteIcon = (props: IconProps) => (
     <path d="M14 20v-5h5" />
   </Icon>
 );
+
+/** A speech bubble's outline, in the icons' 24px box; the EPUB reader draws it into its own SVG too. */
+export const THREAD_ICON_PATH = 'M4 5h16v11h-9l-5 4v-4H4z';
+
+/** A speech bubble: a Thread. */
+export const ThreadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d={THREAD_ICON_PATH} />
+  </Icon>
+);
+
+/** Two speech bubbles, one behind the other: the part that shows of the one behind (filled), and the one in front (drawn as a line). */
+export const THREADS_ICON_PATHS = {
+  behind: 'M4.2 3h10.3a2 2 0 0 1 2 2v1.8H8.2A2.2 2.2 0 0 0 6 9v6.6l-1.6-2.2h-.2a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
+  front: 'M8.7 9.5h12.5v8.6h-7l-3.9 3.1v-3.1H8.7z',
+};
+
+/** Two speech bubbles: several Threads. */
+export const ThreadsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d={THREADS_ICON_PATHS.behind} fill="currentColor" stroke="none" />
+    <path d={THREADS_ICON_PATHS.front} />
+  </Icon>
+);
