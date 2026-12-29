@@ -49,7 +49,8 @@ import {
 type Props = {
   bookId: string;
   title: string;
-  fileUrl: string;
+  /** Null while the book's link is being signed. */
+  fileUrl: string | null;
   initialCfi: string | null;
   onSelection: (selection: ReaderSelection | null, box?: SelectionBox) => void;
   highlights: HighlightView[];
@@ -351,7 +352,9 @@ export default function EpubReader({
   );
   // The chapter copies the theme's colours in, so it is styled again when the theme changes.
   const theme = useShownTheme();
-  const [error, setError] = useState(false);
+  // The link that could not be opened, so its error goes away once the book has a new one.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const error = fileUrl !== null && failedUrl === fileUrl;
   const [fraction, setFraction] = useState<number | null>(null);
   // The CFI of the page the reader is on.
   const [cfi, setCfi] = useState<string | null>(null);
@@ -481,7 +484,7 @@ export default function EpubReader({
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host) return;
+    if (!host || fileUrl === null) return;
     let cancelled = false;
     let view: View | null = null;
     let unwatch: (() => void) | undefined;
@@ -644,7 +647,9 @@ export default function EpubReader({
       await view.init({ lastLocation: initialCfi, showTextStart: true });
       viewRef.current = view;
       syncAnnotations(view);
-    })().catch(() => setError(true));
+    })().catch(() => {
+      if (!cancelled) setFailedUrl(fileUrl);
+    });
     return () => {
       cancelled = true;
       unwatch?.();

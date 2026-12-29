@@ -84,6 +84,63 @@ test('going back to the library and opening the book again shows the page it was
   await expect(page.getByRole('alert').filter({ hasText: 'Could not open this PDF.' })).toHaveCount(0);
 });
 
+test('coming back to a book after its file link has expired opens it without an error', async ({ page }) => {
+  await addSamplePdf(page, CONTENTS_PDF);
+  // Supabase answers 400 to a link past its hour. Here every link used before leaving the book counts as expired.
+  const used = new Set<string>();
+  const expired = new Set<string>();
+  await page.route('**/storage/v1/object/sign/**', async (route) => {
+    const url = route.request().url();
+    if (expired.has(url)) {
+      await route.fulfill({ status: 400, headers: { 'access-control-allow-origin': '*' }, json: { error: 'InvalidJWT' } });
+      return;
+    }
+    used.add(url);
+    await route.continue();
+  });
+  await page.goto('/library');
+  await page.getByRole('link', { name: 'Sample Book' }).click();
+  await pageInput(page).fill('4');
+  await pageInput(page).press('Enter');
+  await expect(page.locator('[data-slot="4"] canvas')).toBeInViewport();
+
+  await page.getByRole('link', { name: 'Library' }).click();
+  await expect(page).toHaveURL(/\/library$/);
+  for (const url of used) expired.add(url);
+  // Hold the new link back, so an error shown while waiting for it is seen too.
+  await page.route(/\/api\/books\/[0-9a-f-]+$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  const alert = page.getByRole('alert').filter({ hasText: 'Could not open this PDF.' });
+  let shown = false;
+  void alert.waitFor({ timeout: 10_000 }).then(() => (shown = true), () => undefined);
+  await page.getByRole('link', { name: 'Sample Book' }).first().click();
+  await expect(page.locator('[data-slot="4"] canvas')).toBeInViewport();
+  await expect(alert).toHaveCount(0);
+  expect(shown).toBe(false);
+});
+
+test('a book that failed to load on one return opens on the next', async ({ page }) => {
+  await addSamplePdf(page);
+  await page.goto('/library');
+  const open = () => page.getByRole('link', { name: 'Sample Book' }).first().click();
+  await open();
+  await expect(currentPage(page)).toHaveAttribute('data-page-number', '1');
+  await page.getByRole('link', { name: 'Library' }).click();
+
+  const bookApi = /\/api\/books\/[0-9a-f-]+$/;
+  await page.route(bookApi, (route) => route.fulfill({ status: 500 }));
+  await open();
+  await expect(page.getByText('Could not open this book.')).toBeVisible();
+  await page.unroute(bookApi);
+  // The error replaces the whole reader, its Library link too.
+  await page.goBack();
+  await open();
+  await expect(currentPage(page)).toHaveAttribute('data-page-number', '1');
+  await expect(page.getByText('Could not open this book.')).toHaveCount(0);
+});
+
 test('typing a page number jumps to it', async ({ page }) => {
   const id = await addSamplePdf(page);
   await page.goto(`/read/${id}`);

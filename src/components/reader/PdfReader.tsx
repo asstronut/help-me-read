@@ -56,7 +56,8 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 type Props = {
   bookId: string;
   title: string;
-  fileUrl: string;
+  /** Null while the book's link is being signed. */
+  fileUrl: string | null;
   initialPage: number;
   onSelection: (selection: ReaderSelection | null, box?: SelectionBox) => void;
   highlights: HighlightView[];
@@ -273,7 +274,9 @@ export default function PdfReader({
   const crop = cropMargins && bookCrop && bookCrop !== NO_CROP ? bookCrop : null;
   // The pages' column, inside its padding: the room a fitted page has.
   const [container, setContainer] = useState({ width: 0, height: 0 });
-  const [error, setError] = useState(false);
+  // The link that could not be opened, so its error goes away once the book has a new one.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const error = fileUrl !== null && failedUrl === fileUrl;
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const { save, status } = usePositionSaver(bookId);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -614,6 +617,7 @@ export default function PdfReader({
               // Without this a page that is loading suspends the whole reader, and React hides it.
               suspense={false}
               loading={<p className="p-4 text-sm opacity-70">Loading…</p>}
+              noData={<p className="p-4 text-sm opacity-70">Loading…</p>}
               error=""
               onLoadSuccess={(doc) => {
                 setPdfDoc(doc);
@@ -630,9 +634,9 @@ export default function PdfReader({
                   setPage((p) => Math.min(p, doc.numPages));
                   // A new file URL (each return to the book signs a new one) destroys this document,
                   // and its pending page read fails; the new document is loading, so that is no error.
-                }, () => !doc.loadingTask.destroyed && setError(true));
+                }, () => !doc.loadingTask.destroyed && setFailedUrl(fileUrl));
               }}
-              onLoadError={() => setError(true)}
+              onLoadError={() => setFailedUrl(fileUrl)}
             >
               {!ready && !error && <p className="p-4 text-sm opacity-70">Loading…</p>}
               {ready && (

@@ -102,6 +102,41 @@ test('the reader returns to the saved position after a reload', async ({ page })
   await expect.poll(() => visibleMarkers(page)).toContain(before[0]);
 });
 
+test('coming back to a book after its file link has expired opens it without an error', async ({ page }) => {
+  await addSampleEpub(page);
+  // Supabase answers 400 to a link past its hour. Here every link used before leaving the book counts as expired.
+  const used = new Set<string>();
+  const expired = new Set<string>();
+  await page.route('**/storage/v1/object/sign/**', async (route) => {
+    const url = route.request().url();
+    if (expired.has(url)) {
+      await route.fulfill({ status: 400, headers: { 'access-control-allow-origin': '*' }, json: { error: 'InvalidJWT' } });
+      return;
+    }
+    used.add(url);
+    await route.continue();
+  });
+  await page.goto('/library');
+  await page.getByRole('link', { name: 'Sample Book' }).click();
+  await expect.poll(() => visibleMarkers(page), { timeout: 30_000 }).toContain('P1');
+
+  await page.getByRole('link', { name: 'Library' }).click();
+  await expect(page).toHaveURL(/\/library$/);
+  for (const url of used) expired.add(url);
+  // Hold the new link back, so an error shown while waiting for it is seen too.
+  await page.route(/\/api\/books\/[0-9a-f-]+$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  const alert = page.getByRole('alert').filter({ hasText: 'Could not open this EPUB.' });
+  let shown = false;
+  void alert.waitFor({ timeout: 10_000 }).then(() => (shown = true), () => undefined);
+  await page.getByRole('link', { name: 'Sample Book' }).first().click();
+  await expect.poll(() => visibleMarkers(page)).toContain('P1');
+  await expect(alert).toHaveCount(0);
+  expect(shown).toBe(false);
+});
+
 test('the keyboard turns pages, also once the text has been clicked', async ({ page }) => {
   const id = await addSampleEpub(page);
   await page.goto(`/read/${id}`);

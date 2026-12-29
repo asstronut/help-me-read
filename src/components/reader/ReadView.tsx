@@ -53,7 +53,8 @@ declare global {
 type Loaded = {
   title: string;
   format: BookFormat;
-  fileUrl: string;
+  /** Signed, and good for an hour only: null from when the reader is hidden until it is signed again. */
+  fileUrl: string | null;
   /** The auto-saved place. */
   location: ReadingLocation | null;
   bookmark: Bookmark | null;
@@ -201,17 +202,28 @@ export function ReadView({ bookId, threadId, at, languages: initialLanguages }: 
   }, [bookId]);
 
   useEffect(() => {
+    let left = false;
     load(bookId).then(
       (book) => {
+        if (left) return;
+        setFailed(false);
         setLoaded(book);
         loadBookmark(book.bookmark);
         // Back from the Library, where the reader was kept, hidden, on the page it was left on: a
         // PDF goes to its bookmark here. An EPUB is opened anew, from the place given to it below.
         if (book.bookmark && book.format === 'pdf' && !linked) controls.current?.goTo(bookmarkAnchor(book.bookmark));
       },
-      () => setFailed(true),
+      () => {
+        if (!left) setFailed(true);
+      },
     );
     refreshHighlights();
+    // The Library hides the reader without unmounting it. Back from there the old link may have expired,
+    // so the book waits for the new one.
+    return () => {
+      left = true;
+      setLoaded((book) => book && { ...book, fileUrl: null });
+    };
   }, [bookId, refreshHighlights, loadBookmark, linked]);
 
   useEffect(() => {
