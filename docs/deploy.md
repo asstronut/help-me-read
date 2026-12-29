@@ -28,6 +28,16 @@ Storage limits on the free plan: 50 MB per file and 1 GB in total. The app refus
 1. **Authentication > Sign In / Providers** (older dashboards: **Authentication > Providers**): turn **Allow new users to sign up** off. Keep the **Email** provider enabled. Turning the Email provider itself off would disable email logins, not just sign-ups. This matches the local `supabase/config.toml`, where `[auth] enable_signup = false` and `[auth.email] enabled = true`.
 2. **Authentication > Users > Add user > Create new user**: enter the email you will put in `ALLOWED_EMAIL` and a password, and tick **Auto Confirm User**. The login page accepts this email and password.
 
+3. Check these settings. They matter once a program such as Claude can sign in through Supabase's OAuth server: its token can only read the library, but it could change the account itself, and then sign in as you with full access. `tests/api/oauth-read-only.test.ts` checks the local stack; nothing checks production, so do it by hand.
+
+   | Setting | Must be |
+   | --- | --- |
+   | Require current password when changing password | on |
+   | Secure email change (confirm on both addresses) | on |
+   | Phone sign-in, passkeys, manual linking of accounts | off |
+
+   Do not turn on **Authentication > OAuth Server** yet: the MCP server is not finished (see [the plan](plans/mcp-server.md)). Never turn it on before `0008_oauth_read_only.sql` is pushed.
+
 ## 4. Create the Vercel project
 
 1. In Vercel, **Add New > Project** and import the GitHub repository. The framework preset is Next.js; leave the build settings at their defaults.

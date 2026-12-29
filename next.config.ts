@@ -11,6 +11,16 @@ const nextConfig: NextConfig = {
     // run's server then sends a Turbopack restart on every page load and the page reloads forever.
     turbopackFileSystemCacheForDev: process.env.NEXT_PUBLIC_E2E !== "1",
   },
+  // Another site must not be able to show the consent page inside itself and trick a click on Allow.
+  headers: async () => [
+    {
+      source: "/oauth/consent",
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "X-Frame-Options", value: "DENY" },
+      ],
+    },
+  ],
   partialPrefetching: true,
   reactCompiler: true,
   turbopack: {

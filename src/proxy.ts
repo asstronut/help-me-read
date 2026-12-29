@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { isAllowedEmail } from '@/lib/auth/allowed-email';
+import { AUTHORIZATION_PARAM, CONSENT_PATH, parseAuthorizationId } from '@/lib/oauth/authorization';
 import type { Database } from '@/lib/supabase/database.types';
 
 // Page requests without an allowed session go to /login. API routes check the
@@ -29,7 +30,12 @@ export async function proxy(req: NextRequest) {
   );
   const { data } = await supabase.auth.getUser();
   if (!isAllowedEmail(data.user?.email)) {
-    return NextResponse.redirect(new URL('/login', req.url));
+    const login = new URL('/login', req.url);
+    // The one page to come back to after signing in. Only its id is passed on, never an address.
+    const authorizationId =
+      pathname === CONSENT_PATH && parseAuthorizationId(req.nextUrl.searchParams.get(AUTHORIZATION_PARAM));
+    if (authorizationId) login.searchParams.set(AUTHORIZATION_PARAM, authorizationId);
+    return NextResponse.redirect(login);
   }
   return res;
 }

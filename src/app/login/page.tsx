@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { InlineAlert } from '@/components/ui/InlineAlert';
+import { AUTHORIZATION_PARAM, consentUrl, parseAuthorizationId } from '@/lib/oauth/authorization';
 
 // A 44px text field, as on the Settings page.
 const FIELD =
@@ -87,9 +88,12 @@ function SignInForm() {
       setError(json.message ?? 'Sign-in failed');
       return;
     }
+    // Set by the proxy when a program sent the reader here to answer its request.
+    const authorizationId = parseAuthorizationId(
+      new URLSearchParams(window.location.search).get(AUTHORIZATION_PARAM),
+    );
     // A full navigation, so the root layout re-renders with the signed-in user's theme.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a soft push would keep the layout rendered without a session
-    window.location.href = '/library';
+    window.location.href = authorizationId ? consentUrl(authorizationId) : '/library';
   }
 
   return (
