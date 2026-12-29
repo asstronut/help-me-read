@@ -1,6 +1,6 @@
 # Claude on your reading data: an MCP server
 
-**Status:** step 1 and phase 1 of step 2 are built. The consent page storyboard is on the canvas ("Connect Claude: allow or deny"), waiting for approval. Sign-in stays OAuth (see [the spike result](#spike-result)).
+**Status:** step 1 and phases 1 and 2 of step 2 are built. Next is phase 3, the server and its tools. Sign-in stays OAuth (see [the spike result](#spike-result)).
 
 Three uses, nothing else:
 
@@ -127,10 +127,11 @@ No visible change. Safe to ship alone.
 
 #### Phase 2: Consent page (storyboard first)
 
-`AGENTS.md` requires an approved storyboard on the canvas before this code. Frames: signed in, signed out (login, then back), Allow, Deny, expired link, already allowed, and at least one in Dark.
+Built from the approved storyboard on the canvas, "Connect Claude: allow or deny". Disconnecting stays in the Supabase dashboard; a button in Settings would need its own storyboard.
 
 - `/oauth/consent`: who is asking, what it can read, that it can't change anything, **Allow** and **Deny**.
 - `/login` returns to the consent page after sign-in.
+- A link lasts 10 minutes (Supabase's default). After that, or once answered, the page says it no longer works.
 - E2e tests on the desktop and phone projects.
 
 #### Phase 3: The server and its tools

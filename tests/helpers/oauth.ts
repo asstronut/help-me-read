@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { adminClient } from './users';
 
-const REDIRECT_URI = 'https://client.test.local/callback';
+export const REDIRECT_URI = 'https://client.test.local/callback';
 
 /** A client that sends this access token, as a program holding it would. */
 export function clientWithToken(accessToken: string) {
@@ -12,33 +12,45 @@ export function clientWithToken(accessToken: string) {
   });
 }
 
-/**
- * Registers an OAuth client, lets the user allow it, and returns the access token it gets: the
- * kind Claude holds. `remove` deletes the client and with it the token's session.
- */
-export async function oauthAccessToken(user: { email: string; password: string }) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const admin = adminClient();
-  const registered = await admin.auth.admin.oauth.createClient({
-    client_name: 'Test client',
+/** Registers an OAuth client by hand, as the owner does for Claude. `remove` also ends its sessions. */
+export async function registerClient(name = 'Test client') {
+  const { oauth } = adminClient().auth.admin;
+  const { data, error } = await oauth.createClient({
+    client_name: name,
     redirect_uris: [REDIRECT_URI],
     token_endpoint_auth_method: 'none',
   });
-  if (registered.error) throw registered.error;
-  const clientId = registered.data!.client_id;
+  if (error) throw error;
+  const clientId = data!.client_id;
+  return { clientId, remove: async () => void (await oauth.deleteClient(clientId)) };
+}
 
+/** Starts a sign-in as the client would. The id is what Supabase adds to the consent page's address. */
+export async function startAuthorization(clientId: string) {
   const verifier = randomBytes(32).toString('base64url');
-  const authorize = await fetch(
-    `${url}/auth/v1/oauth/authorize?${new URLSearchParams({
+  const res = await fetch(
+    `${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/oauth/authorize?${new URLSearchParams({
       response_type: 'code',
       client_id: clientId,
       redirect_uri: REDIRECT_URI,
+      state: 'test-state',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
     })}`,
     { redirect: 'manual' },
   );
-  const authorizationId = new URL(authorize.headers.get('location')!).searchParams.get('authorization_id')!;
+  const authorizationId = new URL(res.headers.get('location')!).searchParams.get('authorization_id')!;
+  return { authorizationId, verifier };
+}
+
+/**
+ * Registers an OAuth client, lets the user allow it, and returns the access token it gets: the
+ * kind Claude holds.
+ */
+export async function oauthAccessToken(user: { email: string; password: string }) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const { clientId, remove } = await registerClient();
+  const { authorizationId, verifier } = await startAuthorization(clientId);
 
   const session = createClient(url, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -63,5 +75,5 @@ export async function oauthAccessToken(user: { email: string; password: string }
   });
   if (!res.ok) throw new Error(`Token request failed: ${res.status} ${await res.text()}`);
   const { access_token: accessToken } = (await res.json()) as { access_token: string };
-  return { accessToken, remove: async () => void (await admin.auth.admin.oauth.deleteClient(clientId)) };
+  return { accessToken, remove };
 }
