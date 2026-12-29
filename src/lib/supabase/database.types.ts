@@ -97,6 +97,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"reading_events": {
+                  Row: {
+                    "book_id": string | null,"chapter_label": string | null,"created_at": string,"id": number,"location": NonNullable<Json>,"owner_id": string,"progress": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "book_id"?: string | null,"chapter_label"?: string | null,"created_at"?: string,"id"?: never,"location": NonNullable<Json>,"owner_id"?: string,"progress"?: number | null
+                  }
+                  Update: {
+                    "book_id"?: string | null,"chapter_label"?: string | null,"created_at"?: string,"id"?: never,"location"?: NonNullable<Json>,"owner_id"?: string,"progress"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "reading_events_book_id_fkey"
+      columns: ["book_id"]
+isOneToOne: false
+      referencedRelation: "books"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"reading_positions": {
                   Row: {
                     "book_id": string,"location": NonNullable<Json>,"owner_id": string,"updated_at": string

@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { apiClient } from '../helpers/api-client';
-import { INTRUDER, OWNER, ensureUser } from '../helpers/users';
+import { INTRUDER, OWNER, ensureUser, userId } from '../helpers/users';
 
 type ListItem = {
   id: string;
@@ -179,5 +179,84 @@ describe('reading position', () => {
     const { books } = (await (await api.get('/api/books')).json()) as { books: ListItem[] };
     expect(books.find((b) => b.id === id)!.chapter).toBe('Kept');
     expect(await (await api.get(`/api/books/${id}/position`)).json()).toEqual({ location: { page: 1 } });
+  });
+});
+
+describe('reading history', () => {
+  type Event = { location: unknown; progress: number | null; chapter_label: string | null };
+
+  /** A Supabase client signed in as the user, so row-level security applies to it as to the app. */
+  async function clientFor(user: { email: string; password: string }) {
+    const supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      { auth: { persistSession: false } },
+    );
+    const { error } = await supabase.auth.signInWithPassword(user);
+    expect(error).toBeNull();
+    return supabase;
+  }
+
+  async function eventsOf(user: { email: string; password: string }, bookId: string): Promise<Event[]> {
+    const { data, error } = await (await clientFor(user))
+      .from('reading_events')
+      .select('location, progress, chapter_label')
+      .eq('book_id', bookId)
+      .order('id');
+    expect(error).toBeNull();
+    return data!;
+  }
+
+  test('every saved position is kept, in order, and only its owner sees it', async () => {
+    const api = await signedIn(OWNER);
+    const id = await newBook(api, 'History Book');
+    expect(await eventsOf(OWNER, id)).toEqual([]);
+
+    await api.put(`/api/books/${id}/position`, { page: 1, progress: 0.25, chapter: 'One' });
+    await api.put(`/api/books/${id}/position`, { page: 2, progress: 0.5 });
+    // A refused position is not reading.
+    await api.put(`/api/books/${id}/position`, { page: 0 });
+
+    expect(await eventsOf(OWNER, id)).toEqual([
+      { location: { page: 1 }, progress: 0.25, chapter_label: 'One' },
+      { location: { page: 2 }, progress: 0.5, chapter_label: null },
+    ]);
+    expect(await eventsOf(INTRUDER, id)).toEqual([]);
+  });
+
+  test('an event cannot be changed or deleted, or added in the name of someone else', async () => {
+    const api = await signedIn(OWNER);
+    const id = await newBook(api, 'Append Only');
+    await api.put(`/api/books/${id}/position`, { page: 1 });
+
+    const owner = await clientFor(OWNER);
+    const denied = '42501'; // insufficient_privilege
+    const updated = await owner.from('reading_events').update({ progress: 1 }).eq('book_id', id);
+    expect(updated.error?.code).toBe(denied);
+    const deleted = await owner.from('reading_events').delete().eq('book_id', id);
+    expect(deleted.error?.code).toBe(denied);
+    const forged = await owner
+      .from('reading_events')
+      .insert({ book_id: id, location: { page: 9 }, owner_id: await userId(INTRUDER.email) });
+    expect(forged.error?.code).toBe(denied);
+
+    expect(await eventsOf(OWNER, id)).toEqual([
+      { location: { page: 1 }, progress: null, chapter_label: null },
+    ]);
+  });
+
+  test('deleting a book keeps its history', async () => {
+    const api = await signedIn(OWNER);
+    const id = await newBook(api, 'Deleted Later');
+    const chapter = `Kept ${id}`;
+    await api.put(`/api/books/${id}/position`, { page: 7, chapter });
+    expect((await api.del(`/api/books/${id}`)).ok).toBe(true);
+
+    const { data, error } = await (await clientFor(OWNER))
+      .from('reading_events')
+      .select('book_id, location')
+      .eq('chapter_label', chapter);
+    expect(error).toBeNull();
+    expect(data).toEqual([{ book_id: null, location: { page: 7 } }]);
   });
 });

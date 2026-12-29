@@ -57,11 +57,21 @@ export async function PUT(req: Request, { params }: Ctx) {
       .from('reading_positions')
       .upsert({ book_id: bookId, location: parsed.location, updated_at: now });
     if (error) throw error;
-    const { error: openedError } = await supabase
-      .from('books')
-      // An undefined progress or chapter is left out of the update, so the stored one stays.
-      .update({ last_opened_at: now, progress: parsed.progress, chapter_label: parsed.chapter })
-      .eq('id', bookId);
+    const [{ error: openedError }, { error: eventError }] = await Promise.all([
+      supabase
+        .from('books')
+        // An undefined progress or chapter is left out of the update, so the stored one stays.
+        .update({ last_opened_at: now, progress: parsed.progress, chapter_label: parsed.chapter })
+        .eq('id', bookId),
+      supabase.from('reading_events').insert({
+        book_id: bookId,
+        location: parsed.location,
+        progress: parsed.progress,
+        chapter_label: parsed.chapter,
+      }),
+    ]);
+    // The reading history is extra: losing one event must not make the reader report an unsaved place.
+    if (eventError) console.error('Recording the reading event failed', eventError);
     if (openedError) throw openedError;
     return new Response(null, { status: 204 });
   } catch (e) {
