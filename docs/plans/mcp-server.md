@@ -1,6 +1,6 @@
 # Claude on your reading data: an MCP server
 
-**Status:** step 1 and phase 1 of step 2 are built. Next is the consent page storyboard. Sign-in stays OAuth (see [the spike result](#spike-result)).
+**Status:** step 1 and phase 1 of step 2 are built. The consent page storyboard is on the canvas ("Connect Claude: allow or deny"), waiting for approval. Sign-in stays OAuth (see [the spike result](#spike-result)).
 
 Three uses, nothing else:
 
