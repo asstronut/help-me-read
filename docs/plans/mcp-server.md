@@ -25,7 +25,7 @@ Today the app keeps only the latest place: `reading_positions` has one row per B
 
 - **A table, `reading_events`:** book, location, progress, chapter label, time. The signed-in user can add and read rows, not change or delete them.
 - **One extra insert** in `PUT /api/books/[bookId]/position`. If it fails, it is logged and the Reading position is still saved.
-- **Size is not a concern.** `position-saver.ts` saves at most once every 2 seconds, and only when the place changes.
+- **Size is not a concern.** `position-saver.ts` saves at most once every 2 seconds, and only on opening a Book or when the place or chapter changes.
 - **Deleting a Book keeps its history** (`on delete set null`, as Vocab entries do). Its pages and times remain; its words can't be counted any more, because the text is gone.
 - **Store only raw events.** What counts as "read" is decided in step 3, and can change without losing data.
 - API tests: two saves give two events, another user sees none, an event can't be edited or deleted, and deleting a Book keeps its events. Add "Reading history" to `GLOSSARY.md`.
