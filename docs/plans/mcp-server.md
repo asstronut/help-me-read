@@ -1,6 +1,6 @@
 # Claude on your reading data: an MCP server
 
-**Status: draft, waiting for approval.** Nothing here is built.
+**Status:** step 1 is built. Step 2 is paused after its spike: [the sign-in choice](#spike-result) is open.
 
 Three uses, nothing else:
 
@@ -99,6 +99,24 @@ Answer these first. A bad answer to 1 or 2 stops step 2. The fallback is [Supaba
 4. Does Claude find the sign-in details at `/api/mcp/oauth-protected-resource`? If it insists on `/.well-known/…`, `src/proxy.ts` must stop redirecting that path to `/login`. This needs a public URL, so it may have to wait for phase 3.
 
 Already checked: the live project publishes an ES256 signing key, which Supabase recommends for OAuth.
+
+##### Spike result
+
+Run on the local stack with Supabase Auth v2.197.0.
+
+| Question | Answer |
+| --- | --- |
+| 1. Whole sign-in with a hand-registered client | Works, refresh included. A program trying to register itself is refused. |
+| 2. Can the token change the account? | **Yes.** It changed the password, and the new password signed in. That gives a normal session, which the read-only policies don't limit. |
+| 3. Approve from the server | Works. The test port was not tried in a browser. |
+| 4. Does Claude find the sign-in details | Not tried: it needs a public URL. |
+
+Also seen: after access is revoked, `getUser` refuses the token at once, but the Data API still accepts it until it expires (up to an hour).
+
+**Two ways on:**
+
+- **A. Keep OAuth and turn on "Require current password when changing password".** Tested: the token could then not change the password, and an email change stayed pending. Safety then depends on that setting, and on "Secure email change", staying on.
+- **B. A secret key in place of OAuth.** Claude's custom connectors can [send a fixed key in a header](https://claude.com/docs/connectors/custom/remote-mcp). The key opens only `/api/mcp`; the server reads the data through a second, read-only Supabase user, so Claude never holds a token for the owner's account. No OAuth server and no consent page. The costs: a long-lived key to keep safe, and a second user's password in Vercel. Not tested yet.
 
 #### Phase 1: Read-only rule in the database
 
