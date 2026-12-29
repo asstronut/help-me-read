@@ -5,7 +5,8 @@ runs:
   steps:
     - uses: supabase/setup-cli@v1
       with:
-        version: 2.122.0
+        # The version in package.json. Older ones ignore settings in config.toml that the tests rely on.
+        version: 3.1.0
     # Only the services the tests use: fewer image pulls, less exposure to registry limits.
     # Parallel jobs pull the same images at once, so the registry can refuse a pull ("Rate exceeded"):
     # stop whatever half started, so its ports are free, then wait and try again.

@@ -1,6 +1,6 @@
 # Claude on your reading data: an MCP server
 
-**Status:** step 1 is built. Step 2 is paused after its spike: [the sign-in choice](#spike-result) is open.
+**Status:** step 1 and phase 1 of step 2 are built. Next is the consent page storyboard. Sign-in stays OAuth (see [the spike result](#spike-result)).
 
 Three uses, nothing else:
 
@@ -113,15 +113,15 @@ Run on the local stack with Supabase Auth v2.197.0.
 
 Also seen: after access is revoked, `getUser` refuses the token at once, but the Data API still accepts it until it expires (up to an hour).
 
-**Two ways on:**
+**Decision: A.** The two ways on were:
 
-- **A. Keep OAuth and turn on "Require current password when changing password".** Tested: the token could then not change the password, and an email change stayed pending. Safety then depends on that setting, and on "Secure email change", staying on.
+- **A. Keep OAuth and turn on "Require current password when changing password".** Tested: the token could then not change the password, and an email change stayed pending. It could still set a phone number on the account at once, so phone sign-in must stay off. Safety depends on these settings staying as [the deploy guide](../deploy.md#3-turn-off-sign-ups-and-create-the-user) lists them; an API test checks them on the local stack, but nothing checks production.
 - **B. A secret key in place of OAuth.** Claude's custom connectors can [send a fixed key in a header](https://claude.com/docs/connectors/custom/remote-mcp). The key opens only `/api/mcp`; the server reads the data through a second, read-only Supabase user, so Claude never holds a token for the owner's account. No OAuth server and no consent page. The costs: a long-lived key to keep safe, and a second user's password in Vercel. Not tested yet.
 
 #### Phase 1: Read-only rule in the database
 
-- A migration with the policies above.
-- API tests with a real OAuth token: every write on every table is refused, the hidden tables return nothing, Storage is refused, and a normal session still works.
+- A migration with the policies above, and the account settings in `supabase/config.toml`.
+- API tests with a real OAuth token: every write on every table is refused, the hidden tables return nothing, Storage is refused, the account can't be taken over, and a normal session still works. A table added later fails the tests until it has a rule.
 
 No visible change. Safe to ship alone.
 
@@ -137,7 +137,7 @@ No visible change. Safe to ship alone.
 
 - The route, the sign-in details route, and the four tools.
 - API tests: no token gives 401 with the `WWW-Authenticate` header; another email gives 403; filters, limits, totals and random order; more than 1,000 rows; unknown ids; an incomplete answer is left out.
-- `docs/deploy.md`: push the migration, turn on the OAuth server, register the client, add the connector in Claude.
+- `docs/deploy.md`: check the account settings, push the migration, turn on the OAuth server, register the client, add the connector in Claude.
 - Manual check with the real Claude app, on laptop and phone: uses 1 and 2 at the top of this page, and still connected the next day (the token refreshes).
 
 ## Step 3: Reading stats
