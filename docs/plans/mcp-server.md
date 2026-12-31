@@ -1,6 +1,6 @@
 # Claude on your reading data: an MCP server
 
-**Status:** step 1 and phases 1 and 2 of step 2 are built. Next is phase 3, the server and its tools. Sign-in stays OAuth (see [the spike result](#spike-result)).
+**Status:** step 1 and all of step 2 are built. Next: turn it on in production and try it with the real Claude app ([the deploy guide](../deploy.md#9-connect-claude-optional)), then step 3 once there are about two weeks of history. Sign-in stays OAuth (see [the spike result](#spike-result)).
 
 Three uses, nothing else:
 
@@ -83,7 +83,7 @@ All are marked read-only (`readOnlyHint`). Dates are ISO date-times with an offs
 
 **4. Saved text is untrusted.** A book could contain text written to steer an AI. These tools can't change anything here, but Claude may have other connectors in the same chat, such as email. Keep its approval prompts on for those.
 
-**To switch it off:** delete the client, or turn off the OAuth server, in the Supabase dashboard.
+**To switch it off:** delete the client in the Supabase dashboard. Its token can't be renewed after that, but it can still read until it expires, up to an hour later. [The deploy guide](../deploy.md#to-disconnect-claude) has a way to end it at once.
 
 ### Build order
 
@@ -109,9 +109,9 @@ Run on the local stack with Supabase Auth v2.197.0.
 | 1. Whole sign-in with a hand-registered client | Works, refresh included. A program trying to register itself is refused. |
 | 2. Can the token change the account? | **Yes.** It changed the password, and the new password signed in. That gives a normal session, which the read-only policies don't limit. |
 | 3. Approve from the server | Works. The test port was not tried in a browser. |
-| 4. Does Claude find the sign-in details | Not tried: it needs a public URL. |
+| 4. Does Claude find the sign-in details | Not tried: it needs a public URL. [Claude's docs](https://claude.com/docs/connectors/building/authentication) say it follows the address in the 401 answer, wherever that is, so `/.well-known/…` is not needed and `src/proxy.ts` stays as it is. |
 
-Also seen: after access is revoked, `getUser` refuses the token at once, but the Data API still accepts it until it expires (up to an hour).
+Also seen: after access is revoked (which is not the same as deleting the client), `getUser` refuses the token at once, but the Data API still accepts it until it expires (up to an hour).
 
 **Decision: A.** The two ways on were:
 

@@ -44,8 +44,8 @@ export async function startAuthorization(clientId: string) {
 }
 
 /**
- * Registers an OAuth client, lets the user allow it, and returns the access token it gets: the
- * kind Claude holds.
+ * Registers an OAuth client, lets the user allow it, and returns the tokens it gets: the kind
+ * Claude holds.
  */
 export async function oauthAccessToken(user: { email: string; password: string }) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -74,6 +74,20 @@ export async function oauthAccessToken(user: { email: string; password: string }
     }),
   });
   if (!res.ok) throw new Error(`Token request failed: ${res.status} ${await res.text()}`);
-  const { access_token: accessToken } = (await res.json()) as { access_token: string };
-  return { accessToken, remove };
+  const { access_token: accessToken, refresh_token: refreshToken } = (await res.json()) as {
+    access_token: string;
+    refresh_token: string;
+  };
+  /** Asks for new tokens, as Claude does when the hour is over. */
+  const refresh = () =>
+    fetch(`${url}/auth/v1/oauth/token`, {
+      method: 'POST',
+      body: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken }),
+    });
+  /** Takes the permission back as the user, but keeps the client. */
+  const revoke = async () => {
+    const { error } = await session.auth.oauth.revokeGrant({ clientId });
+    if (error) throw error;
+  };
+  return { accessToken, refresh, revoke, remove };
 }

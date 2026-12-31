@@ -633,9 +633,9 @@ test('two threads on one EPUB line share a marker with their count, and its taps
   await epubThread(page, frame, 'P6', 'bridges', 'Explain');
   await expect.poll(async () => (await epubMarks(page)).markers.map((m) => m.count)).toEqual([2]);
 
-  // Beside the line, left of its first word.
-  const line = await epubWordBox(page, frame, 'P6', 'P6');
+  // Beside the line, left of its first word. The line is measured second: closing the panel moves it.
   const { x, y } = await settledMarkerCentre(page);
+  const line = await epubWordBox(page, frame, 'P6', 'P6');
   expect(y).toBeGreaterThan(line.y);
   expect(y).toBeLessThan(line.y + line.height);
   expect(x).toBeLessThan(line.x);

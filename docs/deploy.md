@@ -36,7 +36,7 @@ Storage limits on the free plan: 50 MB per file and 1 GB in total. The app refus
    | Secure email change (confirm on both addresses) | on |
    | Phone sign-in, passkeys, manual linking of accounts | off |
 
-   Do not turn on **Authentication > OAuth Server** yet: the MCP server is not finished (see [the plan](plans/mcp-server.md)). Never turn it on before `0008_oauth_read_only.sql` is pushed.
+   Leave **Authentication > OAuth Server** off until [step 9](#9-connect-claude-optional). Never turn it on before `0008_oauth_read_only.sql` is pushed.
 
 ## 4. Create the Vercel project
 
@@ -87,3 +87,39 @@ A model's `tested` flag in `src/lib/ai/models.ts` should be `true` only if its D
 ## 8. Manual check on phone and laptop
 
 Upload a real PDF and EPUB. Try Define, Explain, a follow-up question, and Re-ask with another provider; save a word with Vocab; reopen a thread on the other device; confirm the reading position resumes there and that the spend shown in Settings went up.
+
+## 9. Connect Claude (optional)
+
+Lets Claude read the library, for vocab practice and for reviewing highlights and threads. It can't change anything. Keep this order: with the OAuth server on before the migration, Claude's token could edit and delete everything.
+
+1. **Check the account settings** in the table in [step 3](#3-turn-off-sign-ups-and-create-the-user). The safety of the next steps depends on them.
+2. **Check the migration is in.** `npx supabase migration list --remote` must show `0008` in the remote column. If it doesn't, run `npx supabase db push --remote`.
+3. **Check the server is deployed.** `curl -i https://<your-domain>/api/mcp` must answer 401 with a `www-authenticate` header that has `https://<your-domain>/api/mcp/oauth-protected-resource` in it. Opening that address must show JSON whose `resource` is `https://<your-domain>/api/mcp`.
+4. **Turn on sign-in.** In the Supabase dashboard, **Authentication > OAuth Server**: enable it, set the **Authorization Path** to `/oauth/consent`, and leave **dynamic registration off**. The Site URL from step 5 must be the production domain, because Supabase joins the two.
+5. **Register Claude.** **Authentication > OAuth Apps > Add a new client**: name `Claude`, type **Public**, and one redirect URI, exactly:
+
+   ```
+   https://claude.ai/api/mcp/auth_callback
+   ```
+
+   Copy the client ID. A public client has no secret.
+6. **Add the connector.** On [claude.ai/customize/connectors](https://claude.ai/customize/connectors), **Add > Add custom connector**, with the URL `https://<your-domain>/api/mcp` (no slash at the end). Choose OAuth, then **Your own OAuth client**, paste the client ID and leave the secret empty. Then **Connect**, sign in, and press **Allow**. These settings can't be edited later: remove the connector and add it again. On a Team or Enterprise plan an owner adds it in the organization settings instead.
+7. **Try it** on laptop and phone:
+   - "Quiz me on 10 random words from last month, using their original sentences."
+   - "Summarise what I highlighted this month and what I kept asking about."
+   - Ask again the next day. It should still work without signing in: the token lasts an hour and Claude renews it.
+
+If Claude can't connect, look at the Auth logs in Supabase for the sign-in, and at the Vercel logs of `/api/mcp` for the rest.
+
+Saved text comes from books, and a book could contain text written to steer an AI. Keep Claude's approval prompts on for connectors that can send or change things, such as email.
+
+### To disconnect Claude
+
+- **Delete the client** in **Authentication > OAuth Apps**. Claude can't renew its token, but the last one keeps reading until it expires, up to an hour later. Turning the OAuth server off instead was not tested.
+- **To cut it off from `/api/mcp` at once**, also run this in the Supabase **SQL Editor**. It ends every program's session, not the app's own:
+
+  ```sql
+  delete from auth.sessions where oauth_client_id is not null;
+  ```
+
+  Supabase's own data address still accepts the token until it expires, for reading only.
